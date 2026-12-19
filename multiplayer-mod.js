@@ -49,6 +49,7 @@
     lanUrl: '',
     peerConnected: false,
     autoStartAt: 0,
+    editingField: null, // 'name' | 'code' | null
     statusMsg: 'conectando...',
     statusErr: false,
     ws: null,
@@ -905,15 +906,68 @@
     saveSettings();
   });
 
-  function editPlayerName() {
-    const current = state.playerName || 'JUGADOR';
-    const next = window.prompt('Ingresa tu nombre de jugador (máx. 12 caracteres):', current);
-    if (next !== null) {
-      const clean = next.trim().slice(0, 12);
-      state.playerName = clean || 'JUGADOR';
+  const inlineTextInput = document.createElement('input');
+  inlineTextInput.type = 'text';
+  inlineTextInput.autocomplete = 'off';
+  inlineTextInput.autocapitalize = 'characters';
+  inlineTextInput.spellcheck = false;
+  inlineTextInput.style.cssText = 'position:fixed;left:-9999px;top:-9999px;width:1px;height:1px;opacity:0;font-size:16px;pointer-events:none;';
+  document.body.appendChild(inlineTextInput);
+
+  function finishInlineEdit() {
+    if (!state.editingField) return;
+    const prev = state.editingField;
+    state.editingField = null;
+    if (prev === 'name') {
+      state.playerName = (state.playerName || '').trim().slice(0, 12) || 'JUGADOR';
       saveSettings();
       sendMyLook();
+    } else if (prev === 'code') {
+      state.joinCodeInput = (state.joinCodeInput || '').trim().toUpperCase().slice(0, 4);
     }
+  }
+
+  function startInlineEdit(field) {
+    if (state.editingField && state.editingField !== field) finishInlineEdit();
+    state.editingField = field;
+    inlineTextInput.maxLength = field === 'code' ? 4 : 12;
+    inlineTextInput.value = field === 'code' ? (state.joinCodeInput || '') : (state.playerName || '');
+    inlineTextInput.focus();
+    try {
+      const len = inlineTextInput.value.length;
+      inlineTextInput.setSelectionRange(len, len);
+    } catch (_) { }
+  }
+
+  inlineTextInput.addEventListener('input', () => {
+    if (!state.editingField) return;
+    if (state.editingField === 'name') {
+      const clean = inlineTextInput.value.replace(/[^a-zA-Z0-9 _-]/g, '').slice(0, 12).toUpperCase();
+      state.playerName = clean;
+      inlineTextInput.value = clean;
+    } else if (state.editingField === 'code') {
+      const clean = inlineTextInput.value.replace(/[^a-zA-Z0-9]/g, '').slice(0, 4).toUpperCase();
+      state.joinCodeInput = clean;
+      inlineTextInput.value = clean;
+    }
+  });
+
+  inlineTextInput.addEventListener('keydown', (e) => {
+    if (!state.editingField) return;
+    e.stopPropagation();
+    if (e.key === 'Enter' || e.key === 'Escape') {
+      e.preventDefault();
+      finishInlineEdit();
+      inlineTextInput.blur();
+    }
+  });
+
+  inlineTextInput.addEventListener('blur', () => {
+    finishInlineEdit();
+  });
+
+  function editPlayerName() {
+    startInlineEdit('name');
   }
 
   function cycleJ2Invert() {
@@ -931,6 +985,12 @@
     const lw = (rt && rt.O) ? rt.O : 700;
     const lh = (rt && rt.N) ? rt.N : 400;
     const pt = { x: rawPt.x * (700 / lw), y: rawPt.y * (400 / lh) };
+    // Finish active inline edit if clicking outside the edited field
+    if (state.editingField === 'name' && !(pt.x >= 20 && pt.x <= 330 && state.hubTab === 'main' && pt.y >= 108 && pt.y <= 136)) {
+      finishInlineEdit();
+    } else if (state.editingField === 'code' && !(pt.x >= 348 && pt.x <= 540 && !state.roomCode && pt.y >= 90 && pt.y <= 118)) {
+      finishInlineEdit();
+    }
     // Top bar: Net toggle (x: 340..530, y: 14..38) & Back (x: 560..682, y: 14..38)
     if (pt.y >= 14 && pt.y <= 38) {
       if (pt.x >= 340 && pt.x <= 530) {
@@ -990,9 +1050,9 @@
         }
         if (pt.y >= 90 && pt.y <= 118) {
           if (pt.x <= 540) {
-            const typed = window.prompt('codigo de sala (4 letras):', state.joinCodeInput || '');
-            if (typed !== null) state.joinCodeInput = typed.trim().toUpperCase().slice(0, 4);
+            startInlineEdit('code');
           } else {
+            finishInlineEdit();
             const code = (state.joinCodeInput || '').trim().toUpperCase();
             if (code.length < 4) setStatusMsg('ingresa 4 letras', true);
             else if (state.netKind === 'p2p') startP2PGuest(code);
@@ -1781,8 +1841,16 @@
           drawGamePixelBtn('editar color', 24, 334, 302, 26, '#fff', rgbToHex(state.customColors.t0s));
         }
       } else {
+        const blink = ((now / 420) | 0) % 2 === 0;
+        const nameEditing = state.editingField === 'name';
+        const nameCursor = nameEditing && blink ? '_' : '';
         drawGamePixelText('mi perfil y camara', 26, 90, 0.56, 'left', '#93c5fd');
-        drawGamePixelBtn(`nombre: ${state.playerName}`, 24, 108, 302, 28);
+        drawGamePixelBtn(
+          `nombre: ${state.playerName}${nameCursor}`,
+          24, 108, 302, 28,
+          nameEditing ? '#facc15' : null,
+          nameEditing ? 'rgba(113, 63, 18, 0.65)' : null
+        );
         drawGamePixelBtn(`mi camara: ${state.camMode}`, 24, 142, 302, 28, '#38bdf8');
 
         drawGamePixelText('reglas de partida', 26, 184, 0.56, 'left', '#86efac');
@@ -1799,9 +1867,17 @@
       octx.strokeRect(344, 48, 340, 342);
 
       if (!state.roomCode) {
+        const blink = ((now / 420) | 0) % 2 === 0;
+        const codeEditing = state.editingField === 'code';
+        const codeCursor = codeEditing && blink ? '_' : '';
         drawGamePixelBtn(state.isPublicRoom ? 'publica' : 'privada', 352, 54, 124, 28, '#facc15');
         drawGamePixelBtn('crear sala', 484, 54, 192, 28, '#22c55e', 'rgba(20, 83, 45, 0.62)');
-        drawGamePixelBtn(`codigo:${state.joinCodeInput || '____'}`, 352, 90, 188, 28, '#94a3b8');
+        drawGamePixelBtn(
+          `codigo:${state.joinCodeInput || (codeEditing ? '' : '____')}${codeCursor}`,
+          352, 90, 188, 28,
+          codeEditing ? '#facc15' : '#94a3b8',
+          codeEditing ? 'rgba(113, 63, 18, 0.65)' : null
+        );
         drawGamePixelBtn('unirse', 548, 90, 128, 28, '#3b82f6', 'rgba(30, 58, 138, 0.62)');
 
         drawGamePixelText('salas publicas:expira 30m', 354, 126, 0.54, 'left');
@@ -1944,7 +2020,9 @@
       drawGameBtn(hairLbl, 18, 204, 176, 26);
       drawGameBtn(avLbl, 18, 234, 176, 26);
       drawGameBtn(j2Lbl, 18, 264, 176, 26);
-      drawGameBtn(`NOMBRE: ${state.playerName || 'JUGADOR'}`, 18, 294, 176, 26);
+      const settNameEdit = state.editingField === 'name';
+      const settCursor = settNameEdit && (((now / 420) | 0) % 2 === 0) ? '_' : '';
+      drawGameBtn(`NOMBRE: ${state.playerName}${settCursor}`, 18, 294, 176, 26, settNameEdit ? 'rgba(113, 63, 18, 0.92)' : null);
 
       if (skin.id === 'custom') {
         drawGameBtn('EDITAR COLOR', 18, 324, 176, 26, rgbToHex(state.customColors.t0s));
@@ -2294,8 +2372,16 @@
           drawGamePixelBtn('editar color', 24, 334, 302, 26, '#fff', rgbToHex(state.customColors.t0s));
         }
       } else {
+        const blink = ((now / 420) | 0) % 2 === 0;
+        const nameEditing = state.editingField === 'name';
+        const nameCursor = nameEditing && blink ? '_' : '';
         drawGamePixelText('mi perfil y camara', 26, 90, 0.56, 'left', '#93c5fd');
-        drawGamePixelBtn(`nombre: ${state.playerName}`, 24, 108, 302, 28);
+        drawGamePixelBtn(
+          `nombre: ${state.playerName}${nameCursor}`,
+          24, 108, 302, 28,
+          nameEditing ? '#facc15' : null,
+          nameEditing ? 'rgba(113, 63, 18, 0.65)' : null
+        );
         drawGamePixelBtn(`mi camara: ${state.camMode}`, 24, 142, 302, 28, '#38bdf8');
 
         drawGamePixelText('reglas de partida', 26, 184, 0.56, 'left', '#86efac');
@@ -2312,9 +2398,17 @@
       octx.strokeRect(344, 48, 340, 342);
 
       if (!state.roomCode) {
+        const blink = ((now / 420) | 0) % 2 === 0;
+        const codeEditing = state.editingField === 'code';
+        const codeCursor = codeEditing && blink ? '_' : '';
         drawGamePixelBtn(state.isPublicRoom ? 'publica' : 'privada', 352, 54, 124, 28, '#facc15');
         drawGamePixelBtn('crear sala', 484, 54, 192, 28, '#22c55e', 'rgba(20, 83, 45, 0.62)');
-        drawGamePixelBtn(`codigo:${state.joinCodeInput || '____'}`, 352, 90, 188, 28, '#94a3b8');
+        drawGamePixelBtn(
+          `codigo:${state.joinCodeInput || (codeEditing ? '' : '____')}${codeCursor}`,
+          352, 90, 188, 28,
+          codeEditing ? '#facc15' : '#94a3b8',
+          codeEditing ? 'rgba(113, 63, 18, 0.65)' : null
+        );
         drawGamePixelBtn('unirse', 548, 90, 128, 28, '#3b82f6', 'rgba(30, 58, 138, 0.62)');
 
         drawGamePixelText('salas publicas:expira 30m', 354, 126, 0.54, 'left');
@@ -2457,7 +2551,9 @@
       drawGameBtn(hairLbl, 18, 204, 176, 26);
       drawGameBtn(avLbl, 18, 234, 176, 26);
       drawGameBtn(j2Lbl, 18, 264, 176, 26);
-      drawGameBtn(`NOMBRE: ${state.playerName || 'JUGADOR'}`, 18, 294, 176, 26);
+      const settNameEdit = state.editingField === 'name';
+      const settCursor = settNameEdit && (((now / 420) | 0) % 2 === 0) ? '_' : '';
+      drawGameBtn(`NOMBRE: ${state.playerName}${settCursor}`, 18, 294, 176, 26, settNameEdit ? 'rgba(113, 63, 18, 0.92)' : null);
 
       if (skin.id === 'custom') {
         drawGameBtn('EDITAR COLOR', 18, 324, 176, 26, rgbToHex(state.customColors.t0s));
@@ -2880,8 +2976,16 @@
           drawGamePixelBtn('editar color', 24, 334, 302, 26, '#fff', rgbToHex(state.customColors.t0s));
         }
       } else {
+        const blink = ((now / 420) | 0) % 2 === 0;
+        const nameEditing = state.editingField === 'name';
+        const nameCursor = nameEditing && blink ? '_' : '';
         drawGamePixelText('mi perfil y camara', 26, 90, 0.56, 'left', '#93c5fd');
-        drawGamePixelBtn(`nombre: ${state.playerName}`, 24, 108, 302, 28);
+        drawGamePixelBtn(
+          `nombre: ${state.playerName}${nameCursor}`,
+          24, 108, 302, 28,
+          nameEditing ? '#facc15' : null,
+          nameEditing ? 'rgba(113, 63, 18, 0.65)' : null
+        );
         drawGamePixelBtn(`mi camara: ${state.camMode}`, 24, 142, 302, 28, '#38bdf8');
 
         drawGamePixelText('reglas de partida', 26, 184, 0.56, 'left', '#86efac');
@@ -2898,9 +3002,17 @@
       octx.strokeRect(344, 48, 340, 342);
 
       if (!state.roomCode) {
+        const blink = ((now / 420) | 0) % 2 === 0;
+        const codeEditing = state.editingField === 'code';
+        const codeCursor = codeEditing && blink ? '_' : '';
         drawGamePixelBtn(state.isPublicRoom ? 'publica' : 'privada', 352, 54, 124, 28, '#facc15');
         drawGamePixelBtn('crear sala', 484, 54, 192, 28, '#22c55e', 'rgba(20, 83, 45, 0.62)');
-        drawGamePixelBtn(`codigo:${state.joinCodeInput || '____'}`, 352, 90, 188, 28, '#94a3b8');
+        drawGamePixelBtn(
+          `codigo:${state.joinCodeInput || (codeEditing ? '' : '____')}${codeCursor}`,
+          352, 90, 188, 28,
+          codeEditing ? '#facc15' : '#94a3b8',
+          codeEditing ? 'rgba(113, 63, 18, 0.65)' : null
+        );
         drawGamePixelBtn('unirse', 548, 90, 128, 28, '#3b82f6', 'rgba(30, 58, 138, 0.62)');
 
         drawGamePixelText('salas publicas:expira 30m', 354, 126, 0.54, 'left');
@@ -3043,7 +3155,9 @@
       drawGameBtn(hairLbl, 18, 204, 176, 26);
       drawGameBtn(avLbl, 18, 234, 176, 26);
       drawGameBtn(j2Lbl, 18, 264, 176, 26);
-      drawGameBtn(`NOMBRE: ${state.playerName || 'JUGADOR'}`, 18, 294, 176, 26);
+      const settNameEdit = state.editingField === 'name';
+      const settCursor = settNameEdit && (((now / 420) | 0) % 2 === 0) ? '_' : '';
+      drawGameBtn(`NOMBRE: ${state.playerName}${settCursor}`, 18, 294, 176, 26, settNameEdit ? 'rgba(113, 63, 18, 0.92)' : null);
 
       if (skin.id === 'custom') {
         drawGameBtn('EDITAR COLOR', 18, 324, 176, 26, rgbToHex(state.customColors.t0s));
