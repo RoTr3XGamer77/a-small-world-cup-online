@@ -911,7 +911,7 @@
   inlineTextInput.autocomplete = 'off';
   inlineTextInput.autocapitalize = 'characters';
   inlineTextInput.spellcheck = false;
-  inlineTextInput.style.cssText = 'position:fixed;left:-9999px;top:-9999px;width:1px;height:1px;opacity:0;font-size:16px;pointer-events:none;';
+  inlineTextInput.style.cssText = 'position:fixed;left:0;top:0;width:2px;height:2px;opacity:0.01;border:0;padding:0;margin:0;font-size:16px;background:transparent;color:transparent;caret-color:transparent;pointer-events:none;z-index:-1;';
   document.body.appendChild(inlineTextInput);
 
   function finishInlineEdit() {
@@ -932,11 +932,14 @@
     state.editingField = field;
     inlineTextInput.maxLength = field === 'code' ? 4 : 12;
     inlineTextInput.value = field === 'code' ? (state.joinCodeInput || '') : (state.playerName || '');
-    inlineTextInput.focus();
-    try {
-      const len = inlineTextInput.value.length;
-      inlineTextInput.setSelectionRange(len, len);
-    } catch (_) { }
+    setTimeout(() => {
+      if (state.editingField !== field) return;
+      try { inlineTextInput.focus({ preventScroll: true }); } catch (_) { inlineTextInput.focus(); }
+      try {
+        const len = inlineTextInput.value.length;
+        inlineTextInput.setSelectionRange(len, len);
+      } catch (_) { }
+    }, 0);
   }
 
   inlineTextInput.addEventListener('input', () => {
