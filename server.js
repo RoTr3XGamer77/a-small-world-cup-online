@@ -77,8 +77,14 @@ function getPublicRoomsList() {
   const now = Date.now();
   const list = [];
   for (const [code, r] of rooms.entries()) {
-    if (now >= r.expiresAt) continue;
-    if (r.isPublic) {
+    if (now >= r.expiresAt || !r.host || r.host.destroyed || !r.host.writable) {
+      rooms.delete(code);
+      continue;
+    }
+    if (r.guest && (r.guest.destroyed || !r.guest.writable)) {
+      r.guest = null;
+    }
+    if (r.isPublic && !r.inMatch) {
       list.push({
         code,
         hostName: r.hostName || 'Host',
@@ -130,17 +136,30 @@ function cleanupClient(socket) {
   if (!room) return;
 
   if (room.host === socket) {
-    if (room.guest) {
-      sendWs(room.guest, { type: 'peer_left', role: 'host' });
-      room.guest._roomCode = null;
-      room.guest._role = null;
+    if (room.guest && !room.guest.destroyed && room.guest.writable && !room.inMatch) {
+      // Promote remaining player to Host so room stays alive until last player leaves
+      const newHost = room.guest;
+      room.host = newHost;
+      room.guest = null;
+      newHost._role = 'host';
+      room.hostName = newHost._playerName || 'Host';
+      sendWs(newHost, { type: 'promoted_host', code, hostName: room.hostName });
+      broadcastRoomsList();
+    } else {
+      if (room.guest) {
+        sendWs(room.guest, { type: 'peer_left', role: 'host' });
+        room.guest._roomCode = null;
+        room.guest._role = null;
+      }
+      rooms.delete(code);
+      broadcastRoomsList();
     }
-    rooms.delete(code);
-    broadcastRoomsList();
   } else if (room.guest === socket) {
     room.guest = null;
-    if (room.host) {
+    if (room.host && !room.host.destroyed) {
       sendWs(room.host, { type: 'peer_left', role: 'guest' });
+    } else {
+      rooms.delete(code);
     }
     broadcastRoomsList();
   }
@@ -205,12 +224,21 @@ function handleMessage(socket, rawText) {
       const code = String(msg.code || socket._roomCode || '').trim().toUpperCase();
       const room = rooms.get(code);
       if (room && room.host === socket) {
-        if (room.guest) {
-          sendWs(room.guest, { type: 'peer_left', role: 'host' });
-          room.guest._roomCode = null;
-          room.guest._role = null;
+        if (room.guest && !room.guest.destroyed && room.guest.writable && !room.inMatch) {
+          const newHost = room.guest;
+          room.host = newHost;
+          room.guest = null;
+          newHost._role = 'host';
+          room.hostName = newHost._playerName || 'Host';
+          sendWs(newHost, { type: 'promoted_host', code, hostName: room.hostName });
+        } else {
+          if (room.guest) {
+            sendWs(room.guest, { type: 'peer_left', role: 'host' });
+            room.guest._roomCode = null;
+            room.guest._role = null;
+          }
+          rooms.delete(code);
         }
-        rooms.delete(code);
         socket._roomCode = null;
         socket._role = null;
         sendWs(socket, { type: 'left_room' });
@@ -226,6 +254,10 @@ function handleMessage(socket, rawText) {
         sendWs(socket, { type: 'error', message: `Sala "${code}" no encontrada.` });
         return;
       }
+      if (room.inMatch) {
+        sendWs(socket, { type: 'error', message: `La partida de "${code}" ya comenzó.` });
+        return;
+      }
       if (room.guest && room.guest !== socket) {
         sendWs(socket, { type: 'error', message: `La sala "${code}" ya está llena (2/2).` });
         return;
@@ -234,9 +266,34 @@ function handleMessage(socket, rawText) {
       room.guest = socket;
       socket._roomCode = code;
       socket._role = 'guest';
+      socket._playerName = String(msg.playerName || 'Jugador').slice(0, 12);
       sendWs(socket, { type: 'room_joined', code, role: 'guest' });
       sendWs(room.host, { type: 'peer_joined', code });
       broadcastRoomsList();
+      break;
+    }
+
+    case 'start_match': {
+      const room = rooms.get(socket._roomCode);
+      if (room && room.host === socket) {
+        room.inMatch = true;
+        if (room.guest && !room.guest.destroyed && room.guest.writable) {
+          sendWs(room.guest, { type: 'start_match', cfg: msg.cfg || null });
+        }
+        broadcastRoomsList();
+      }
+      break;
+    }
+
+    case 'end_match': {
+      const code = socket._roomCode;
+      const room = code && rooms.get(code);
+      if (room) {
+        if (room.host) { room.host._roomCode = null; room.host._role = null; }
+        if (room.guest) { room.guest._roomCode = null; room.guest._role = null; }
+        rooms.delete(code);
+        broadcastRoomsList();
+      }
       break;
     }
 
@@ -270,6 +327,18 @@ function handleMessage(socket, rawText) {
       break;
     }
 
+    case 'sync_rules': {
+      const room = rooms.get(socket._roomCode);
+      if (room && room.host === socket && msg.cfg) {
+        room.cfgLabel = `${msg.cfg.p1 || 1}v${msg.cfg.p2 || 1}`;
+        if (room.guest && !room.guest.destroyed && room.guest.writable) {
+          sendWs(room.guest, { type: 'sync_rules', cfg: msg.cfg });
+        }
+        broadcastRoomsList();
+      }
+      break;
+    }
+
     case 'ping': {
       sendWs(socket, { type: 'pong', t: msg.t });
       break;
@@ -299,7 +368,8 @@ const server = http.createServer((req, res) => {
     const ext = path.extname(filePath).toLowerCase();
     res.writeHead(200, {
       'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
-      'Cache-Control': 'no-cache'
+      'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
+      'Pragma': 'no-cache'
     });
     fs.createReadStream(filePath).pipe(res);
   });
