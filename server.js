@@ -319,7 +319,9 @@ function handleMessage(socket, rawText) {
       break;
     }
 
-    case 'look': {
+    case 'look':
+    case 'round_toast':
+    case 'match_over': {
       const room = rooms.get(socket._roomCode);
       if (!room) break;
       const target = room.host === socket ? room.guest : room.host;
@@ -330,7 +332,8 @@ function handleMessage(socket, rawText) {
     case 'sync_rules': {
       const room = rooms.get(socket._roomCode);
       if (room && room.host === socket && msg.cfg) {
-        room.cfgLabel = `${msg.cfg.p1 || 1}v${msg.cfg.p2 || 1}`;
+        const pitchWord = msg.cfg.pi === 2 ? 'epica' : msg.cfg.pi === 1 ? 'larga' : 'normal';
+        room.cfgLabel = `${msg.cfg.p1 || 1}v${msg.cfg.p2 || 1} ${pitchWord}`;
         if (room.guest && !room.guest.destroyed && room.guest.writable) {
           sendWs(room.guest, { type: 'sync_rules', cfg: msg.cfg });
         }
