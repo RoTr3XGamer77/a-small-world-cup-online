@@ -636,7 +636,7 @@
     state.lobbyOpen = false;
   }
 
-  function refreshLobbyUI() {}
+  function refreshLobbyUI() { }
 
   function syncOverlayRect() {
     const c2 = document.getElementById('c2canvas');
@@ -1167,11 +1167,11 @@
   }
 
   function getP2DragDelta() {
-    // Match Construct 2's native slingshot (start - cur) so J1 & J2 feel identical; j2Invert flips if desired
+    // Move in the exact direction the user drags the mouse or swipes their finger
     const inv = state.j2Invert;
     return {
-      dx: inv ? (p2Drag.curX - p2Drag.startX) : (p2Drag.startX - p2Drag.curX),
-      dy: inv ? (p2Drag.curY - p2Drag.startY) : (p2Drag.startY - p2Drag.curY)
+      dx: inv ? (p2Drag.startX - p2Drag.curX) : (p2Drag.curX - p2Drag.startX),
+      dy: inv ? (p2Drag.startY - p2Drag.curY) : (p2Drag.curY - p2Drag.startY)
     };
   }
 
@@ -1260,7 +1260,7 @@
   function sendNet(obj) {
     if (state.netKind === 'p2p') {
       if (state.p2pConn && state.p2pConn.open) {
-        try { state.p2pConn.send(obj); } catch (_) {}
+        try { state.p2pConn.send(obj); } catch (_) { }
       }
       return;
     }
@@ -1271,8 +1271,8 @@
 
   function cleanupP2P() {
     if (state.p2pExpireTimer) { clearTimeout(state.p2pExpireTimer); state.p2pExpireTimer = null; }
-    if (state.p2pConn) { try { state.p2pConn.close(); } catch (_) {} state.p2pConn = null; }
-    if (state.p2pPeer) { try { state.p2pPeer.destroy(); } catch (_) {} state.p2pPeer = null; }
+    if (state.p2pConn) { try { state.p2pConn.close(); } catch (_) { } state.p2pConn = null; }
+    if (state.p2pPeer) { try { state.p2pPeer.destroy(); } catch (_) { } state.p2pPeer = null; }
   }
 
   function genP2PCode() {
@@ -1297,7 +1297,7 @@
         createdAt: now,
         expiresAt: now + 30 * 60 * 1000
       })
-    }).catch(() => {});
+    }).catch(() => { });
   }
 
   function updateFirebaseRoomPlayers(code, count) {
@@ -1306,7 +1306,7 @@
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ players: count })
-    }).catch(() => {});
+    }).catch(() => { });
   }
 
   function deleteFirebaseRoom(code) {
@@ -1314,7 +1314,7 @@
     fetch(`${FIREBASE_RTDB_URL}/rooms/${code}.json`, {
       method: 'DELETE',
       keepalive: true
-    }).catch(() => {});
+    }).catch(() => { });
   }
 
   function fetchFirebaseRooms() {
@@ -1343,7 +1343,7 @@
         }
         state.publicRooms = list;
       })
-      .catch(() => {});
+      .catch(() => { });
   }
 
   window.addEventListener('beforeunload', () => {
@@ -1981,7 +1981,7 @@
         if (inst.X && inst.X[0] && inst.X[0].enabled) {
           inst.X[0].enabled = false;
           if (inst.X[0].body && typeof inst.X[0].body.Ef === 'function') {
-            try { inst.X[0].body.Ef(false); } catch (_) {}
+            try { inst.X[0].body.Ef(false); } catch (_) { }
           }
         }
         const idx = i * 3;
@@ -2545,7 +2545,7 @@
       Qg.prototype.r.KS.call(inst, 'ReplaceColor', 3, r);
       Qg.prototype.r.KS.call(inst, 'ReplaceColor', 4, g);
       Qg.prototype.r.KS.call(inst, 'ReplaceColor', 5, b);
-    } catch (_) {}
+    } catch (_) { }
   }
 
   function drawCustomHair(x, y, q, styleName) {
