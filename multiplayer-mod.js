@@ -786,27 +786,22 @@
         let ty = ball.y - 16;
         let power = 5.8;
 
-        if (distBall < 140) {
-          // Close to ball: strike toward opponent goal (clear or shoot!)
-          const behindX = ball.x - dir * 18;
-          tx = behindX;
-          ty = ball.y - 14;
-          const toGoalAngle = Math.atan2((195 - ball.y), (oppGoalX - ball.x));
-          // Slightly bias kick through the ball toward opponent goal
+        if (distBall < 145) {
+          const toGoalAngle = Math.atan2((210 - ball.y), (oppGoalX - ball.x));
           tx = ball.x - Math.cos(toGoalAngle) * 14;
-          ty = ball.y - Math.sin(toGoalAngle) * 14 - 10;
-          power = clamp(6.0 + (distBall / 140) * 2.8, 5.5, 8.8);
-        } else if (ballInDanger && i === bodies.length - 1) {
-          // Last bot drops back to guard own goal area
-          tx = ownGoalX + dir * 70;
-          ty = clamp(ball.y, 170, 310);
-          power = 5.0;
+          ty = ball.y - Math.sin(toGoalAngle) * 14 - 8;
+          power = clamp(5.8 + (distBall / 145) * 2.8, 5.4, 8.6);
+        } else if (i === 0 || (ballInDanger && i === bodies.length - 1)) {
+          // Independent goalkeeper / defender guards own goal area
+          tx = ownGoalX + dir * 55;
+          ty = clamp(ball.y, 190, 320);
+          power = clamp(4.2 + Math.hypot(tx - bot.x, ty - bot.y) / 140, 4.0, 6.8);
         } else {
-          // Support lane: move into attacking / rebound position ahead or beside active player
-          const laneOffset = ((i % 2 === 0 ? 1 : -1) * 85);
-          tx = clamp(ball.x - dir * 75 + laneOffset, 90, W - 90);
-          ty = clamp(ball.y - 25, 130, 310);
-          power = clamp(4.2 + Math.hypot(tx - bot.x, ty - bot.y) / 140, 4.2, 7.5);
+          // Independent attacker / midfielder lanes spread across pitch
+          const roleFrac = (i % 2 === 1) ? 0.52 : 0.34;
+          tx = clamp(ball.x * 0.65 + (teamIdx === 0 ? oppGoalX : ownGoalX) * 0.15 + dir * (W * 0.08 * (roleFrac - 0.4)), 95, W - 95);
+          ty = clamp(ball.y - 20 + (i % 2 === 0 ? -18 : 14), 140, 315);
+          power = clamp(4.4 + Math.hypot(tx - bot.x, ty - bot.y) / 135, 4.2, 7.6);
         }
 
         const dx = tx - bot.x;
@@ -858,15 +853,26 @@
       if (now < state.cpuNextKickAt[i]) continue;
       state.cpuNextKickAt[i] = now + minCd + Math.random() * randCd;
 
-      // Aim toward ball (or slightly behind ball to push it left toward P1's goal at x=0)
-      const targetX = ball.x + (ball.x < cpu.x ? 10 : 26);
-      const targetY = ball.y - 18;
+      // Independent role-based positioning per CPU player
+      let targetX, targetY, power;
+      if (cpus.length > 1 && i === 0 && ball.x < W * 0.56) {
+        // CPU #0 acts as dedicated goalkeeper when ball is far away
+        targetX = W - 82;
+        targetY = clamp(ball.y, 195, 322);
+        const dGoal = Math.hypot(targetX - cpu.x, targetY - cpu.y);
+        if (dGoal < 20) continue;
+        power = clamp(minPow + (dGoal / 240) * (maxPow - minPow) * 0.7, minPow, maxPow);
+      } else {
+        const laneShift = cpus.length > 1 ? ((i % 2 === 1 ? -1 : 1) * 22) : 0;
+        targetX = ball.x + (ball.x < cpu.x ? 12 : 28) + laneShift;
+        targetY = ball.y - 16;
+        const dist = Math.hypot(targetX - cpu.x, targetY - cpu.y);
+        power = clamp(minPow + (dist / 220) * (maxPow - minPow), minPow, maxPow);
+      }
       const dx = targetX - cpu.x;
       const dy = targetY - cpu.y;
       const baseAngle = (Math.atan2(dy, dx) * 180) / Math.PI;
       const angle = baseAngle + (Math.random() * 2 - 1) * jitter;
-      const dist = Math.hypot(dx, dy);
-      const power = clamp(minPow + (dist / 220) * (maxPow - minPow), minPow, maxPow);
 
       if (cpu.X && cpu.X[0] && state.origCQ) {
         state.allowP2Impulse = true;
@@ -1642,8 +1648,8 @@
       return;
     }
 
-    // Click on the on-canvas "CAMBIAR BOT" button (top-left x:14..150, y:46..70)
-    if (hasTeammateBotsForMe() && sPt.x >= 14 && sPt.x <= 150 && sPt.y >= 46 && sPt.y <= 70) {
+    // Click on compact graphical switch-player icon button (top-left x:14..70, y:44..68)
+    if (hasTeammateBotsForMe() && sPt.x >= 14 && sPt.x <= 70 && sPt.y >= 44 && sPt.y <= 68) {
       e.stopImmediatePropagation();
       e.stopPropagation();
       e.preventDefault();
@@ -2311,7 +2317,7 @@
           state.snapBuffer.length = 0;
           closeLobby();
           goToLayout('partita');
-          showInGameToast(`⚽ RONDA NÚMERO ${state.currentRound}${state.roundsTarget > 1 ? ' DE ' + state.roundsTarget : ''} CARGADA`, 2200);
+          showInGameToast(`⚽ RONDA ${state.currentRound}${state.roundsTarget > 1 ? ' DE ' + state.roundsTarget : ''} · ${state.round0} - ${state.round1}`, 2600);
         }
         break;
 
@@ -2410,7 +2416,7 @@
       octx.strokeStyle = '#facc15';
       octx.lineWidth = 2;
       octx.strokeRect(14, 10, 672, 32);
-      drawGamePixelText('online:sala multijugador v71', 24, 18, 0.68, 'left');
+      drawGamePixelText('online:sala multijugador v72', 24, 18, 0.68, 'left');
 
       const drawGamePixelBtn = (txt, x, y, w, h, borderCol, bgCol) => {
         octx.fillStyle = bgCol || 'rgba(10, 28, 22, 0.52)';
@@ -3002,7 +3008,7 @@
       octx.strokeStyle = '#facc15';
       octx.lineWidth = 2;
       octx.strokeRect(14, 10, 672, 32);
-      drawGamePixelText('online:sala multijugador v71', 24, 18, 0.68, 'left');
+      drawGamePixelText('online:sala multijugador v72', 24, 18, 0.68, 'left');
 
       const drawGamePixelBtn = (txt, x, y, w, h, borderCol, bgCol) => {
         octx.fillStyle = bgCol || 'rgba(10, 28, 22, 0.52)';
@@ -3461,8 +3467,10 @@
 
     if (rt.ja.name === 'win' && !state.winHandled) {
       state.winHandled = true;
-      const s0 = state.lastScore0;
-      const s1 = state.lastScore1;
+      const liveS0 = Number(getVar('score0'));
+      const liveS1 = Number(getVar('score1'));
+      const s0 = !isNaN(liveS0) ? liveS0 : state.lastScore0;
+      const s1 = !isNaN(liveS1) ? liveS1 : state.lastScore1;
       if (s0 > s1) state.round0++;
       else if (s1 > s0) state.round1++;
       const myName = state.playerName || 'J1';
@@ -3477,7 +3485,7 @@
 
       if (!moreRounds) {
         const champ = state.round0 > state.round1 ? n1 : (state.round1 > state.round0 ? n2 : (s0 >= s1 ? n1 : n2));
-        showInGameToast(`🏆 ¡CAMPEÓN: ${champ}! (${state.round0} - ${state.round1})`, 4500);
+        showInGameToast(`🏆 ¡CAMPEÓN: ${champ}! (${state.round0} - ${state.round1})`, 4200);
         if (state.mode === 'online' && !state._endingRoom) {
           state._endingRoom = true;
           setTimeout(() => {
@@ -3487,20 +3495,20 @@
               leaveOrCloseCurrentRoom(true);
               goToLayout('titolo');
             }
-          }, 4200);
+          }, 4000);
         } else if (state.roundsTarget > 1) {
           setTimeout(() => {
             if (state.rt && state.rt.ja && state.rt.ja.name === 'win') {
               goToLayout('titolo');
             }
-          }, 4200);
+          }, 4000);
         }
       } else if (!(state.mode === 'online' && state.role === 'guest')) {
         state.currentRound++;
         const nextR = state.currentRound;
-        showInGameToast(`RONDA COMPLETADA · ${n1} ${state.round0} - ${state.round1} ${n2} · CARGANDO RONDA ${nextR}...`, 2000);
+        showInGameToast(`RONDA ${nextR - 1} TERMINADA · ${n1} ${state.round0} - ${state.round1} ${n2}`, 1900);
         setTimeout(() => {
-          if (state.rt && state.rt.ja && state.rt.ja.name === 'win') {
+          if (state.rt && state.rt.ja && (state.rt.ja.name === 'win' || state.rt.ja.name === 'partita')) {
             setVar('score0', 0);
             setVar('score1', 0);
             setVar('tempo', 0);
@@ -3519,9 +3527,9 @@
               });
             }
             goToLayout('partita');
-            showInGameToast(`⚽ RONDA NÚMERO ${nextR} CARGADA`, 2400);
+            showInGameToast(`⚽ RONDA ${nextR} DE ${state.roundsTarget} · ${n1} ${state.round0} - ${state.round1} ${n2}`, 2600);
           }
-        }, 2100);
+        }, 1900);
       }
     }
 
@@ -3743,7 +3751,7 @@
       octx.strokeStyle = '#facc15';
       octx.lineWidth = 2;
       octx.strokeRect(14, 10, 672, 32);
-      drawGamePixelText('online:sala multijugador v71', 24, 18, 0.68, 'left');
+      drawGamePixelText('online:sala multijugador v72', 24, 18, 0.68, 'left');
 
       const drawGamePixelBtn = (txt, x, y, w, h, borderCol, bgCol) => {
         octx.fillStyle = bgCol || 'rgba(10, 28, 22, 0.52)';
@@ -4308,14 +4316,6 @@
       octx.fillText(p2BaseName.toUpperCase(), tRightHud + 54, 22);
       octx.restore();
 
-      if (state.roundsTarget > 1) {
-        const myN = state.playerName || 'J1';
-        const oppN = (state.mode === 'online' && state.peerLook && state.peerLook.name) ? state.peerLook.name : (state.mode === 'cpu' ? 'CPU' : 'J2');
-        const n1 = (state.mode === 'online' && state.role === 'guest') ? oppN : myN;
-        const n2 = (state.mode === 'online' && state.role === 'guest') ? myN : oppN;
-        drawInCanvasPill(`RONDAS (MEJOR DE ${state.roundsTarget}): ${n1} ${state.round0} - ${state.round1} ${n2}`, 350, 374, 'rgba(6,24,18,0.86)', '#fde047');
-      }
-
       // Top-right SALIR dropdown button + menu + confirmation warning modal (responsive lwHud/lhHud)
       const lhHud = (rt && rt.N) ? rt.N : 400;
       const cxM = lwHud / 2;
@@ -4380,29 +4380,33 @@
       }
       octx.restore();
 
-      if (state.roundsTarget > 1) {
-        drawInCanvasPill(`RONDA ${state.currentRound}/${state.roundsTarget}`, 196, 374, 'rgba(15,23,42,0.78)', '#fde047');
-      }
-      // On-screen button to manually switch teammate bot (shown only when playing with teammate bots)
+      // Compact graphical icon button to manually switch teammate (no long text)
       if (hasTeammateBotsForMe()) {
         const myTeamIdxHud = (state.mode === 'online' && state.role === 'guest') ? 1 : 0;
         const myBodiesHud = getTeamBodies(myTeamIdxHud);
         const curBodyHud = getActivePlayerBody(myTeamIdxHud);
         const curNum = Math.max(1, myBodiesHud.indexOf(curBodyHud) + 1);
-        const modeTag = state.teamControl === 'manual' ? 'MANUAL' : 'AUTO';
+        const isManual = state.teamControl === 'manual';
         octx.save();
-        octx.fillStyle = state.teamControl === 'manual' ? 'rgba(113, 63, 18, 0.88)' : 'rgba(15, 23, 42, 0.84)';
-        octx.strokeStyle = state.teamControl === 'manual' ? '#facc15' : '#38bdf8';
-        octx.lineWidth = 1.5;
+        octx.fillStyle = isManual ? 'rgba(113, 63, 18, 0.88)' : 'rgba(10, 26, 20, 0.84)';
+        octx.strokeStyle = isManual ? '#facc15' : '#38bdf8';
+        octx.lineWidth = 2;
         octx.beginPath();
-        octx.roundRect ? octx.roundRect(14, 46, 136, 24, 5) : octx.rect(14, 46, 136, 24);
+        octx.roundRect ? octx.roundRect(14, 44, 56, 24, 5) : octx.rect(14, 44, 56, 24);
         octx.fill();
         octx.stroke();
+        // Crisp retro swap icon (two opposing pixel arrows)
+        octx.fillStyle = isManual ? '#fde047' : '#7dd3fc';
+        octx.fillRect(22, 51, 10, 2);
+        octx.fillRect(29, 49, 2, 6);
+        octx.fillRect(24, 59, 10, 2);
+        octx.fillRect(24, 57, 2, 6);
+        // Player index badge (#1, #2...)
         octx.fillStyle = '#ffffff';
-        octx.font = '800 10px system-ui, sans-serif';
-        octx.textAlign = 'center';
+        octx.font = '900 12px system-ui, sans-serif';
+        octx.textAlign = 'left';
         octx.textBaseline = 'middle';
-        octx.fillText(`🔄 BOT #${curNum} (${modeTag}) [Q]`, 82, 58);
+        octx.fillText(`#${curNum}`, 39, 57);
         octx.restore();
       }
       if (state.pitchScale > 1 && state.camMode !== 'completa') {
@@ -4433,7 +4437,25 @@
     }
 
     if (state.toastText && now < state.toastUntil) {
-      drawInCanvasPill(state.toastText, 350, 18, 'rgba(127, 29, 29, 0.94)', '#fecaca');
+      const lwT = (rt && rt.O) ? rt.O : 700;
+      const isAlert = state.toastText.includes('⚠️') || state.toastText.includes('desconectado') || state.toastText.includes('cerró');
+      octx.save();
+      octx.font = '900 12px system-ui, sans-serif';
+      const tw = Math.max(190, octx.measureText(state.toastText).width + 28);
+      const tx = lwT / 2 - tw / 2;
+      const ty = 44;
+      octx.fillStyle = isAlert ? 'rgba(127, 29, 29, 0.92)' : 'rgba(6, 30, 20, 0.9)';
+      octx.strokeStyle = isAlert ? '#f87171' : '#facc15';
+      octx.lineWidth = 2;
+      octx.beginPath();
+      octx.roundRect ? octx.roundRect(tx, ty, tw, 26, 6) : octx.rect(tx, ty, tw, 26);
+      octx.fill();
+      octx.stroke();
+      octx.fillStyle = isAlert ? '#fecaca' : '#fde047';
+      octx.textAlign = 'center';
+      octx.textBaseline = 'middle';
+      octx.fillText(state.toastText, lwT / 2, ty + 13);
+      octx.restore();
     } else if (state.toastText && now >= state.toastUntil) {
       state.toastText = '';
     }
