@@ -7,6 +7,7 @@
   const TEAM_PRESETS = [
     [1, 1], [2, 2], [3, 3], [4, 4], [5, 5], [2, 1], [1, 2]
   ];
+  const FIREBASE_RTDB_URL = 'https://aswc-online-default-rtdb.firebaseio.com';
   const PITCH_PRESETS = [
     { scale: 1, label: 'cancha:normal' },
     { scale: 1.5, label: 'cancha:larga' },
@@ -973,12 +974,13 @@
           }
           return;
         }
-        // Public rooms list (y: 146..350, 28px per row)
-        if (pt.y >= 146 && pt.y <= 350 && state.netKind === 'ws') {
+        // Public rooms list (y: 146..350, 30px per row) — works in both Local WS and Global P2P (Firebase)
+        if (pt.y >= 146 && pt.y <= 350) {
           const idx = Math.floor((pt.y - 146) / 30);
           const room = state.publicRooms[idx];
           if (room && room.players < 2) {
-            connectWs(() => sendWs({ type: 'join_room', code: room.code }));
+            if (state.netKind === 'p2p') startP2PGuest(room.code);
+            else connectWs(() => sendWs({ type: 'join_room', code: room.code }));
           }
           return;
         }
@@ -995,10 +997,15 @@
           return;
         }
         if (pt.y >= 226 && pt.y <= 254) {
-          if (state.netKind === 'p2p') cleanupP2P();
-          else sendWs({ type: 'delete_room', code: state.roomCode });
+          if (state.netKind === 'p2p') {
+            if (state.role === 'host' && state.roomCode) deleteFirebaseRoom(state.roomCode);
+            cleanupP2P();
+          } else {
+            sendWs({ type: 'delete_room', code: state.roomCode });
+          }
           state.roomCode = ''; state.peerConnected = false; state.snapBuffer.length = 0;
           setStatusMsg('sala borrada');
+          if (state.netKind === 'p2p') fetchFirebaseRooms();
           return;
         }
       }
@@ -1280,6 +1287,82 @@
     return c;
   }
 
+  // --- Firebase Realtime Database Global Public Rooms Directory (30m TTL) ---
+  function publishFirebaseRoom(code) {
+    if (!FIREBASE_RTDB_URL || !state.isPublicRoom) return;
+    const now = Date.now();
+    fetch(`${FIREBASE_RTDB_URL}/rooms/${code}.json`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        code,
+        hostName: String(state.playerName || 'Host').slice(0, 12),
+        cfgLabel: `${state.p1Count}v${state.p2Count} ${PITCH_PRESETS[state.pitchIdx].label.split(':')[1]}`,
+        players: 1,
+        createdAt: now,
+        expiresAt: now + 30 * 60 * 1000
+      })
+    }).catch(() => {});
+  }
+
+  function updateFirebaseRoomPlayers(code, count) {
+    if (!FIREBASE_RTDB_URL || !code || !state.isPublicRoom) return;
+    fetch(`${FIREBASE_RTDB_URL}/rooms/${code}.json`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ players: count })
+    }).catch(() => {});
+  }
+
+  function deleteFirebaseRoom(code) {
+    if (!FIREBASE_RTDB_URL || !code) return;
+    fetch(`${FIREBASE_RTDB_URL}/rooms/${code}.json`, {
+      method: 'DELETE',
+      keepalive: true
+    }).catch(() => {});
+  }
+
+  function fetchFirebaseRooms() {
+    if (!FIREBASE_RTDB_URL) return;
+    fetch(`${FIREBASE_RTDB_URL}/rooms.json`)
+      .then((r) => r.json())
+      .then((data) => {
+        const now = Date.now();
+        const list = [];
+        if (data && typeof data === 'object') {
+          for (const k in data) {
+            const r = data[k];
+            if (!r || !r.code) continue;
+            if (r.expiresAt && now >= r.expiresAt) {
+              deleteFirebaseRoom(r.code);
+              continue;
+            }
+            list.push({
+              code: r.code,
+              hostName: r.hostName || 'Host',
+              cfgLabel: r.cfgLabel || '1v1',
+              players: r.players || 1,
+              minsLeft: Math.max(1, Math.ceil(((r.expiresAt || (now + 1800000)) - now) / 60000))
+            });
+          }
+        }
+        state.publicRooms = list;
+      })
+      .catch(() => {});
+  }
+
+  window.addEventListener('beforeunload', () => {
+    if (state.netKind === 'p2p' && state.role === 'host' && state.roomCode) {
+      deleteFirebaseRoom(state.roomCode);
+    }
+  });
+
+  setInterval(() => {
+    if (state.lobbyOpen && state.netKind === 'p2p' && !state.roomCode) {
+      fetchFirebaseRooms();
+    }
+  }, 4000);
+
   function startP2PHost() {
     if (typeof window.Peer === 'undefined') {
       return setStatusMsg('PeerJS aún cargando o sin internet para P2P.', true);
@@ -1296,9 +1379,11 @@
       state.peerConnected = false;
       state.lastSentVarsJson = '';
       state.lastSentCfgJson = '';
+      publishFirebaseRoom(code);
       setStatusMsg(`Sala P2P ${code} lista en tu dispositivo (expira en 30 min).`);
       refreshLobbyUI();
       state.p2pExpireTimer = setTimeout(() => {
+        deleteFirebaseRoom(code);
         cleanupP2P();
         handlePeerDisconnect();
         showInGameToast('⏱️ Sala expirada (30 min)', 3500);
@@ -1307,11 +1392,18 @@
     peer.on('connection', (conn) => {
       state.p2pConn = conn;
       conn.on('open', () => {
+        updateFirebaseRoomPlayers(code, 2);
         handleWsMessage({ type: 'peer_joined', code });
       });
       conn.on('data', (data) => handleWsMessage(data));
-      conn.on('close', () => handlePeerDisconnect());
-      conn.on('error', () => handlePeerDisconnect());
+      conn.on('close', () => {
+        updateFirebaseRoomPlayers(code, 1);
+        handlePeerDisconnect();
+      });
+      conn.on('error', () => {
+        updateFirebaseRoomPlayers(code, 1);
+        handlePeerDisconnect();
+      });
     });
     peer.on('error', (err) => setStatusMsg('Error P2P: ' + (err.type || err.message), true));
   }
@@ -1339,7 +1431,8 @@
 
   function connectWs(onOpen) {
     if (state.netKind === 'p2p') {
-      setStatusMsg('Modo P2P Global activo: tu dispositivo actúa como servidor.');
+      setStatusMsg('P2P Global + Nube Firebase activos.');
+      fetchFirebaseRooms();
       if (onOpen) onOpen();
       return;
     }
@@ -1615,10 +1708,8 @@
         drawGamePixelBtn('unirse', 548, 90, 128, 28, '#3b82f6', 'rgba(30, 58, 138, 0.9)');
 
         drawGamePixelText('salas publicas:expira 30m', 354, 126, 0.54, 'left');
-        if (state.netKind === 'p2p') {
-          drawGamePixelText('p2p global:crea o une', 514, 170, 0.55, 'center');
-        } else if (!state.publicRooms.length) {
-          drawGamePixelText('sin salas activas', 514, 170, 0.55, 'center');
+        if (!state.publicRooms.length) {
+          drawGamePixelText('sin salas activas', 514, 170, 0.58, 'center');
         } else {
           for (let i = 0; i < Math.min(6, state.publicRooms.length); i++) {
             const r = state.publicRooms[i];
@@ -2031,10 +2122,8 @@
         drawGamePixelBtn('unirse', 548, 90, 128, 28, '#3b82f6', 'rgba(30, 58, 138, 0.9)');
 
         drawGamePixelText('salas publicas:expira 30m', 354, 126, 0.54, 'left');
-        if (state.netKind === 'p2p') {
-          drawGamePixelText('p2p global:crea o une', 514, 170, 0.55, 'center');
-        } else if (!state.publicRooms.length) {
-          drawGamePixelText('sin salas activas', 514, 170, 0.55, 'center');
+        if (!state.publicRooms.length) {
+          drawGamePixelText('sin salas activas', 514, 170, 0.58, 'center');
         } else {
           for (let i = 0; i < Math.min(6, state.publicRooms.length); i++) {
             const r = state.publicRooms[i];
@@ -2528,10 +2617,8 @@
         drawGamePixelBtn('unirse', 548, 90, 128, 28, '#3b82f6', 'rgba(30, 58, 138, 0.9)');
 
         drawGamePixelText('salas publicas:expira 30m', 354, 126, 0.54, 'left');
-        if (state.netKind === 'p2p') {
-          drawGamePixelText('p2p global:crea o une', 514, 170, 0.55, 'center');
-        } else if (!state.publicRooms.length) {
-          drawGamePixelText('sin salas activas', 514, 170, 0.55, 'center');
+        if (!state.publicRooms.length) {
+          drawGamePixelText('sin salas activas', 514, 170, 0.58, 'center');
         } else {
           for (let i = 0; i < Math.min(6, state.publicRooms.length); i++) {
             const r = state.publicRooms[i];
