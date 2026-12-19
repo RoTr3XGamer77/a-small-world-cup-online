@@ -644,8 +644,8 @@
     const rt = ensureRuntime();
     const baseW = (rt && rt.O) ? rt.O : 700;
     const baseH = (rt && rt.N) ? rt.N : 400;
-    // Use 2x pixel resolution exclusively when the Online Hub is open for crisp, readable letters
-    const mul = state.lobbyOpen ? 2 : 1;
+    // Use 3x pixel resolution exclusively when the Online Hub is open for razor-sharp readable text
+    const mul = state.lobbyOpen ? 3 : 1;
     const lw = baseW * mul;
     const lh = baseH * mul;
     if (overlay.width !== lw || overlay.height !== lh) {
@@ -794,40 +794,20 @@
     previewImgs[k] = img;
   }
 
-  // Exact Construct 2 SpriteFont renderer using the game's own sf_3x5_a.png (16x24 cells)
-  const SF_CHARS = 'abcdefghijklmnopqrstuvwxyz!?0123456789:';
-  function drawGamePixelText(str, x, y, scale, align) {
-    const img = previewImgs.font;
-    const s = String(str || '').toLowerCase()
-      .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
-      .replace(/[^a-z!?0-9: ]/g, ' ');
-    const cw = 16 * (scale || 0.75);
-    const ch = 24 * (scale || 0.75);
-    const step = cw * 0.84;
-    const totalW = s.length * step;
-    let startX = x;
-    if (align === 'center') startX = x - totalW / 2;
-    else if (align === 'right') startX = x - totalW;
-
-    if (!img || !img.complete || !img.naturalWidth) {
-      octx.save();
-      octx.fillStyle = '#ffffff';
-      octx.font = `800 ${Math.round(ch * 0.6)}px monospace`;
-      octx.textAlign = align || 'left';
-      octx.textBaseline = 'top';
-      octx.fillText(s, x, y);
-      octx.restore();
-      return;
-    }
-    const cols = Math.floor(img.naturalWidth / 16) || 1;
-    for (let i = 0; i < s.length; i++) {
-      const chIdx = SF_CHARS.indexOf(s[i]);
-      if (chIdx >= 0) {
-        const sx = (chIdx % cols) * 16;
-        const sy = Math.floor(chIdx / cols) * 24;
-        octx.drawImage(img, sx, sy, 16, 24, Math.round(startX + i * step), Math.round(y), Math.round(cw), Math.round(ch));
-      }
-    }
+  // Crisp high-DPI arcade text renderer for the Online Hub (3x pixel density)
+  function drawGamePixelText(str, x, y, scale, align, color) {
+    const s = String(str || '').toUpperCase();
+    const px = Math.round(18 * (scale || 0.72));
+    octx.save();
+    octx.font = `800 ${px}px system-ui, -apple-system, sans-serif`;
+    octx.textAlign = align || 'left';
+    octx.textBaseline = 'top';
+    octx.lineWidth = 3;
+    octx.strokeStyle = 'rgba(0,0,0,0.85)';
+    octx.fillStyle = color || '#ffffff';
+    octx.strokeText(s, Math.round(x), Math.round(y));
+    octx.fillText(s, Math.round(x), Math.round(y));
+    octx.restore();
   }
 
   const tintCanvas = document.createElement('canvas');
@@ -1663,9 +1643,8 @@
         octx.strokeStyle = borderCol || 'rgba(255,255,255,0.65)';
         octx.lineWidth = 1.5;
         octx.strokeRect(x, y, w, h);
-        // Auto-fit scale so longer labels never clip and stay crisp at 2x resolution
-        const sc = txt.length > 15 ? 0.56 : 0.66;
-        drawGamePixelText(txt, x + w / 2, y + (h - 24 * sc) / 2, sc, 'center');
+        const sc = txt.length > 20 ? 0.54 : txt.length > 14 ? 0.60 : 0.68;
+        drawGamePixelText(txt, x + w / 2, y + (h - 18 * sc) / 2, sc, 'center');
       };
 
       drawGamePixelBtn(state.netKind === 'p2p' ? 'red:p2p global' : 'red:local ws', 340, 14, 190, 24, '#38bdf8');
@@ -2077,9 +2056,8 @@
         octx.strokeStyle = borderCol || 'rgba(255,255,255,0.65)';
         octx.lineWidth = 1.5;
         octx.strokeRect(x, y, w, h);
-        // Auto-fit scale so longer labels never clip and stay crisp at 2x resolution
-        const sc = txt.length > 15 ? 0.56 : 0.66;
-        drawGamePixelText(txt, x + w / 2, y + (h - 24 * sc) / 2, sc, 'center');
+        const sc = txt.length > 20 ? 0.54 : txt.length > 14 ? 0.60 : 0.68;
+        drawGamePixelText(txt, x + w / 2, y + (h - 18 * sc) / 2, sc, 'center');
       };
 
       drawGamePixelBtn(state.netKind === 'p2p' ? 'red:p2p global' : 'red:local ws', 340, 14, 190, 24, '#38bdf8');
@@ -2572,9 +2550,8 @@
         octx.strokeStyle = borderCol || 'rgba(255,255,255,0.65)';
         octx.lineWidth = 1.5;
         octx.strokeRect(x, y, w, h);
-        // Auto-fit scale so longer labels never clip and stay crisp at 2x resolution
-        const sc = txt.length > 15 ? 0.56 : 0.66;
-        drawGamePixelText(txt, x + w / 2, y + (h - 24 * sc) / 2, sc, 'center');
+        const sc = txt.length > 20 ? 0.54 : txt.length > 14 ? 0.60 : 0.68;
+        drawGamePixelText(txt, x + w / 2, y + (h - 18 * sc) / 2, sc, 'center');
       };
 
       drawGamePixelBtn(state.netKind === 'p2p' ? 'red:p2p global' : 'red:local ws', 340, 14, 190, 24, '#38bdf8');
