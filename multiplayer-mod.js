@@ -59,6 +59,7 @@
     allowP2Impulse: false,
     suppressP1Touch: false,
     lobbyOpen: false,
+    hubTab: 'main', // 'main' | 'skin'
     snapBuffer: [],
     lastSentVarsJson: '',
     lastSentCfgJson: '',
@@ -627,6 +628,7 @@
 
   function openLobby() {
     state.lobbyOpen = true;
+    state.hubTab = 'main';
     connectWs();
   }
 
@@ -911,20 +913,33 @@
       }
       if (pt.x >= 560 && pt.x <= 682) { closeLobby(); return; }
     }
-    // Left column: Match & Look settings (x: 20..330)
+    // Left column: Divided into Profile/Camera + Match Rules OR Skin Editor sub-menu (x: 20..330)
     if (pt.x >= 20 && pt.x <= 330) {
-      if (pt.y >= 54 && pt.y <= 78) { editPlayerName(); return; }
-      if (pt.y >= 82 && pt.y <= 106) { cycleTeams(); return; }
-      if (pt.y >= 110 && pt.y <= 134) { cyclePitch(); return; }
-      if (pt.y >= 138 && pt.y <= 162) { cycleRounds(); return; }
-      if (pt.y >= 166 && pt.y <= 190) { cycleCamMode(); return; }
-      if (pt.y >= 194 && pt.y <= 218) { cycleMultiControl(); return; }
-      if (pt.y >= 222 && pt.y <= 246) { cycleSkin(); return; }
-      if (pt.y >= 250 && pt.y <= 274) { cycleSkinTone(); return; }
-      if (pt.y >= 278 && pt.y <= 302) { cycleJersey(); return; }
-      if (pt.y >= 306 && pt.y <= 330) { cycleShorts(); return; }
-      if (pt.y >= 334 && pt.y <= 358) { cycleHair(); return; }
-      if (pt.y >= 362 && pt.y <= 386) { cycleAvatar(); return; }
+      if (state.hubTab === 'skin') {
+        if (pt.y >= 126 && pt.y <= 154) { cycleSkin(); return; }
+        if (pt.y >= 158 && pt.y <= 186) { cycleSkinTone(); return; }
+        if (pt.y >= 190 && pt.y <= 218) { cycleJersey(); return; }
+        if (pt.y >= 222 && pt.y <= 250) { cycleShorts(); return; }
+        if (pt.y >= 254 && pt.y <= 282) { cycleHair(); return; }
+        if (pt.y >= 286 && pt.y <= 314) { cycleAvatar(); return; }
+        if (SKIN_PRESETS[state.skinIdx].id === 'custom' && pt.y >= 318 && pt.y <= 346) {
+          colorInput1.value = rgbToHex(state.customColors.t0s);
+          colorInput1.click();
+          return;
+        }
+        if (pt.y >= 352 && pt.y <= 382) { state.hubTab = 'main'; return; }
+      } else {
+        // Section 1: Mi Perfil y Cámara (individual per player)
+        if (pt.y >= 70 && pt.y <= 98) { editPlayerName(); return; }
+        if (pt.y >= 104 && pt.y <= 132) { cycleCamMode(); return; }
+        if (pt.y >= 138 && pt.y <= 170) { state.hubTab = 'skin'; return; }
+        // Section 2: Reglas de Partida
+        if (pt.y >= 202 && pt.y <= 232) { cycleTeams(); return; }
+        if (pt.y >= 238 && pt.y <= 268) { cyclePitch(); return; }
+        if (pt.y >= 274 && pt.y <= 304) { cycleRounds(); return; }
+        if (pt.y >= 310 && pt.y <= 340) { cycleMultiControl(); return; }
+      }
+      return;
     }
     // Right column: Rooms (x: 348..680)
     if (pt.x >= 348 && pt.x <= 680) {
@@ -1650,28 +1665,68 @@
       drawGamePixelBtn(state.netKind === 'p2p' ? 'red:p2p global' : 'red:local ws', 340, 14, 190, 24, '#38bdf8');
       drawGamePixelBtn('volver', 560, 14, 122, 24, '#f87171');
 
-      // Left panel: Match & Look settings
+      // Left panel: Divided into "MI PERFIL Y CÁMARA" + "REGLAS DE PARTIDA" OR "SKIN Y AVATAR" sub-menu
       octx.fillStyle = 'rgba(8, 22, 16, 0.82)';
       octx.fillRect(16, 48, 318, 342);
       octx.strokeStyle = 'rgba(255,255,255,0.28)';
       octx.strokeRect(16, 48, 318, 342);
 
-      const leftItems = [
-        `nombre:${state.playerName}`,
-        `equipos:${state.p1Count} vs ${state.p2Count}`,
-        PITCH_PRESETS[state.pitchIdx].label,
-        `rondas:${state.roundsTarget}`,
-        `camara:${state.camMode}`,
-        `multi:${state.teamControl}`,
-        `skin:${getActiveSkin().label}`,
-        `piel:${(SKIN_TONES[state.skinToneIdx] || SKIN_TONES[0]).label}`,
-        `camisa:${JERSEY_PRESETS[state.jerseyIdx]}`,
-        `short:${SHORTS_PRESETS[state.shortsIdx]}`,
-        `cabello:${HAIR_PRESETS[state.hairIdx]}`,
-        `avatar:${AVATAR_PRESETS[state.avatarIdx] === 'ninguno' ? 'ninguno' : 'emoji'}`
-      ];
-      for (let i = 0; i < leftItems.length; i++) {
-        drawGamePixelBtn(leftItems[i], 24, 54 + i * 28, 302, 24);
+      if (state.hubTab === 'skin') {
+        const skin = getActiveSkin();
+        const skinTone = SKIN_TONES[state.skinToneIdx] || SKIN_TONES[0];
+        const avatar = AVATAR_PRESETS[state.avatarIdx] || 'ninguno';
+        const jersey = JERSEY_PRESETS[state.jerseyIdx] || 'lisa';
+        const shorts = SHORTS_PRESETS[state.shortsIdx] || 'liso';
+        const hair = HAIR_PRESETS[state.hairIdx] || 'clasico';
+
+        // Live preview box inside Online Hub Skin editor
+        octx.fillStyle = 'rgba(6, 24, 18, 0.92)';
+        octx.fillRect(24, 54, 302, 66);
+        octx.strokeStyle = '#facc15';
+        octx.strokeRect(24, 54, 302, 66);
+        const cx = 175;
+        const sRgb = skin.t0s || [40, 100, 170];
+        const pCol = skin.t0p || [255, 255, 255];
+        drawTintedSprite(previewImgs.leg, cx - 11, 101, 8, 14, pCol);
+        drawTintedSprite(previewImgs.leg, cx + 3, 101, 8, 14, pCol);
+        drawTintedSprite(previewImgs.body, cx - 13, 77, 26, 26, sRgb);
+        drawTintedSprite(previewImgs.arm, cx - 18, 79, 8, 20, skinTone.rgb || null);
+        drawTintedSprite(previewImgs.arm, cx + 10, 79, 8, 20, skinTone.rgb || null);
+        drawTintedSprite(previewImgs.head, cx - 10, 60, 20, 20, skinTone.rgb);
+        if (hair === 'clasico') drawTintedSprite(previewImgs.hair, cx - 10, 57, 20, 20, null);
+        else drawCustomHair(cx, 70, 0, hair);
+        drawCustomJersey(cx, 90, 0, 22, 24, jersey, 'rgba(255,255,255,0.9)');
+        drawCustomShorts(cx, 92, 0, 22, 24, shorts, '#facc15');
+        if (avatar !== 'ninguno') {
+          octx.save();
+          octx.font = '15px system-ui, sans-serif';
+          octx.textAlign = 'center';
+          octx.textBaseline = 'middle';
+          octx.fillText(avatar, cx, 56);
+          octx.restore();
+        }
+
+        drawGamePixelBtn(`skin: ${skin.label}`, 24, 126, 302, 28);
+        drawGamePixelBtn(`piel: ${skinTone.label}`, 24, 158, 302, 28);
+        drawGamePixelBtn(`camisa: ${jersey}`, 24, 190, 302, 28);
+        drawGamePixelBtn(`short: ${shorts}`, 24, 222, 302, 28);
+        drawGamePixelBtn(`cabello: ${hair}`, 24, 254, 302, 28);
+        drawGamePixelBtn(`avatar: ${avatar === 'ninguno' ? 'ninguno' : avatar}`, 24, 286, 302, 28);
+        if (skin.id === 'custom') {
+          drawGamePixelBtn('editar color', 24, 318, 302, 28, '#fff', rgbToHex(state.customColors.t0s));
+        }
+        drawGamePixelBtn('< volver a ajustes', 24, 352, 302, 30, '#22c55e', 'rgba(20, 83, 45, 0.9)');
+      } else {
+        drawGamePixelText('mi perfil y camara', 26, 53, 0.56, 'left', '#93c5fd');
+        drawGamePixelBtn(`nombre: ${state.playerName}`, 24, 70, 302, 28);
+        drawGamePixelBtn(`mi camara: ${state.camMode}`, 24, 104, 302, 28, '#38bdf8');
+        drawGamePixelBtn('editar skin y avatar >', 24, 138, 302, 32, '#facc15', 'rgba(66, 32, 6, 0.72)');
+
+        drawGamePixelText('reglas de partida', 26, 182, 0.56, 'left', '#86efac');
+        drawGamePixelBtn(`equipos: ${state.p1Count} vs ${state.p2Count}`, 24, 202, 302, 30);
+        drawGamePixelBtn(PITCH_PRESETS[state.pitchIdx].label, 24, 238, 302, 30);
+        drawGamePixelBtn(`rondas: ${state.roundsTarget}`, 24, 274, 302, 30);
+        drawGamePixelBtn(`multi: ${state.teamControl}`, 24, 310, 302, 30);
       }
 
       // Right panel: Rooms
@@ -2063,28 +2118,68 @@
       drawGamePixelBtn(state.netKind === 'p2p' ? 'red:p2p global' : 'red:local ws', 340, 14, 190, 24, '#38bdf8');
       drawGamePixelBtn('volver', 560, 14, 122, 24, '#f87171');
 
-      // Left panel: Match & Look settings
+      // Left panel: Divided into "MI PERFIL Y CÁMARA" + "REGLAS DE PARTIDA" OR "SKIN Y AVATAR" sub-menu
       octx.fillStyle = 'rgba(8, 22, 16, 0.82)';
       octx.fillRect(16, 48, 318, 342);
       octx.strokeStyle = 'rgba(255,255,255,0.28)';
       octx.strokeRect(16, 48, 318, 342);
 
-      const leftItems = [
-        `nombre:${state.playerName}`,
-        `equipos:${state.p1Count} vs ${state.p2Count}`,
-        PITCH_PRESETS[state.pitchIdx].label,
-        `rondas:${state.roundsTarget}`,
-        `camara:${state.camMode}`,
-        `multi:${state.teamControl}`,
-        `skin:${getActiveSkin().label}`,
-        `piel:${(SKIN_TONES[state.skinToneIdx] || SKIN_TONES[0]).label}`,
-        `camisa:${JERSEY_PRESETS[state.jerseyIdx]}`,
-        `short:${SHORTS_PRESETS[state.shortsIdx]}`,
-        `cabello:${HAIR_PRESETS[state.hairIdx]}`,
-        `avatar:${AVATAR_PRESETS[state.avatarIdx] === 'ninguno' ? 'ninguno' : 'emoji'}`
-      ];
-      for (let i = 0; i < leftItems.length; i++) {
-        drawGamePixelBtn(leftItems[i], 24, 54 + i * 28, 302, 24);
+      if (state.hubTab === 'skin') {
+        const skin = getActiveSkin();
+        const skinTone = SKIN_TONES[state.skinToneIdx] || SKIN_TONES[0];
+        const avatar = AVATAR_PRESETS[state.avatarIdx] || 'ninguno';
+        const jersey = JERSEY_PRESETS[state.jerseyIdx] || 'lisa';
+        const shorts = SHORTS_PRESETS[state.shortsIdx] || 'liso';
+        const hair = HAIR_PRESETS[state.hairIdx] || 'clasico';
+
+        // Live preview box inside Online Hub Skin editor
+        octx.fillStyle = 'rgba(6, 24, 18, 0.92)';
+        octx.fillRect(24, 54, 302, 66);
+        octx.strokeStyle = '#facc15';
+        octx.strokeRect(24, 54, 302, 66);
+        const cx = 175;
+        const sRgb = skin.t0s || [40, 100, 170];
+        const pCol = skin.t0p || [255, 255, 255];
+        drawTintedSprite(previewImgs.leg, cx - 11, 101, 8, 14, pCol);
+        drawTintedSprite(previewImgs.leg, cx + 3, 101, 8, 14, pCol);
+        drawTintedSprite(previewImgs.body, cx - 13, 77, 26, 26, sRgb);
+        drawTintedSprite(previewImgs.arm, cx - 18, 79, 8, 20, skinTone.rgb || null);
+        drawTintedSprite(previewImgs.arm, cx + 10, 79, 8, 20, skinTone.rgb || null);
+        drawTintedSprite(previewImgs.head, cx - 10, 60, 20, 20, skinTone.rgb);
+        if (hair === 'clasico') drawTintedSprite(previewImgs.hair, cx - 10, 57, 20, 20, null);
+        else drawCustomHair(cx, 70, 0, hair);
+        drawCustomJersey(cx, 90, 0, 22, 24, jersey, 'rgba(255,255,255,0.9)');
+        drawCustomShorts(cx, 92, 0, 22, 24, shorts, '#facc15');
+        if (avatar !== 'ninguno') {
+          octx.save();
+          octx.font = '15px system-ui, sans-serif';
+          octx.textAlign = 'center';
+          octx.textBaseline = 'middle';
+          octx.fillText(avatar, cx, 56);
+          octx.restore();
+        }
+
+        drawGamePixelBtn(`skin: ${skin.label}`, 24, 126, 302, 28);
+        drawGamePixelBtn(`piel: ${skinTone.label}`, 24, 158, 302, 28);
+        drawGamePixelBtn(`camisa: ${jersey}`, 24, 190, 302, 28);
+        drawGamePixelBtn(`short: ${shorts}`, 24, 222, 302, 28);
+        drawGamePixelBtn(`cabello: ${hair}`, 24, 254, 302, 28);
+        drawGamePixelBtn(`avatar: ${avatar === 'ninguno' ? 'ninguno' : avatar}`, 24, 286, 302, 28);
+        if (skin.id === 'custom') {
+          drawGamePixelBtn('editar color', 24, 318, 302, 28, '#fff', rgbToHex(state.customColors.t0s));
+        }
+        drawGamePixelBtn('< volver a ajustes', 24, 352, 302, 30, '#22c55e', 'rgba(20, 83, 45, 0.9)');
+      } else {
+        drawGamePixelText('mi perfil y camara', 26, 53, 0.56, 'left', '#93c5fd');
+        drawGamePixelBtn(`nombre: ${state.playerName}`, 24, 70, 302, 28);
+        drawGamePixelBtn(`mi camara: ${state.camMode}`, 24, 104, 302, 28, '#38bdf8');
+        drawGamePixelBtn('editar skin y avatar >', 24, 138, 302, 32, '#facc15', 'rgba(66, 32, 6, 0.72)');
+
+        drawGamePixelText('reglas de partida', 26, 182, 0.56, 'left', '#86efac');
+        drawGamePixelBtn(`equipos: ${state.p1Count} vs ${state.p2Count}`, 24, 202, 302, 30);
+        drawGamePixelBtn(PITCH_PRESETS[state.pitchIdx].label, 24, 238, 302, 30);
+        drawGamePixelBtn(`rondas: ${state.roundsTarget}`, 24, 274, 302, 30);
+        drawGamePixelBtn(`multi: ${state.teamControl}`, 24, 310, 302, 30);
       }
 
       // Right panel: Rooms
@@ -2557,28 +2652,68 @@
       drawGamePixelBtn(state.netKind === 'p2p' ? 'red:p2p global' : 'red:local ws', 340, 14, 190, 24, '#38bdf8');
       drawGamePixelBtn('volver', 560, 14, 122, 24, '#f87171');
 
-      // Left panel: Match & Look settings
+      // Left panel: Divided into "MI PERFIL Y CÁMARA" + "REGLAS DE PARTIDA" OR "SKIN Y AVATAR" sub-menu
       octx.fillStyle = 'rgba(8, 22, 16, 0.82)';
       octx.fillRect(16, 48, 318, 342);
       octx.strokeStyle = 'rgba(255,255,255,0.28)';
       octx.strokeRect(16, 48, 318, 342);
 
-      const leftItems = [
-        `nombre:${state.playerName}`,
-        `equipos:${state.p1Count} vs ${state.p2Count}`,
-        PITCH_PRESETS[state.pitchIdx].label,
-        `rondas:${state.roundsTarget}`,
-        `camara:${state.camMode}`,
-        `multi:${state.teamControl}`,
-        `skin:${getActiveSkin().label}`,
-        `piel:${(SKIN_TONES[state.skinToneIdx] || SKIN_TONES[0]).label}`,
-        `camisa:${JERSEY_PRESETS[state.jerseyIdx]}`,
-        `short:${SHORTS_PRESETS[state.shortsIdx]}`,
-        `cabello:${HAIR_PRESETS[state.hairIdx]}`,
-        `avatar:${AVATAR_PRESETS[state.avatarIdx] === 'ninguno' ? 'ninguno' : 'emoji'}`
-      ];
-      for (let i = 0; i < leftItems.length; i++) {
-        drawGamePixelBtn(leftItems[i], 24, 54 + i * 28, 302, 24);
+      if (state.hubTab === 'skin') {
+        const skin = getActiveSkin();
+        const skinTone = SKIN_TONES[state.skinToneIdx] || SKIN_TONES[0];
+        const avatar = AVATAR_PRESETS[state.avatarIdx] || 'ninguno';
+        const jersey = JERSEY_PRESETS[state.jerseyIdx] || 'lisa';
+        const shorts = SHORTS_PRESETS[state.shortsIdx] || 'liso';
+        const hair = HAIR_PRESETS[state.hairIdx] || 'clasico';
+
+        // Live preview box inside Online Hub Skin editor
+        octx.fillStyle = 'rgba(6, 24, 18, 0.92)';
+        octx.fillRect(24, 54, 302, 66);
+        octx.strokeStyle = '#facc15';
+        octx.strokeRect(24, 54, 302, 66);
+        const cx = 175;
+        const sRgb = skin.t0s || [40, 100, 170];
+        const pCol = skin.t0p || [255, 255, 255];
+        drawTintedSprite(previewImgs.leg, cx - 11, 101, 8, 14, pCol);
+        drawTintedSprite(previewImgs.leg, cx + 3, 101, 8, 14, pCol);
+        drawTintedSprite(previewImgs.body, cx - 13, 77, 26, 26, sRgb);
+        drawTintedSprite(previewImgs.arm, cx - 18, 79, 8, 20, skinTone.rgb || null);
+        drawTintedSprite(previewImgs.arm, cx + 10, 79, 8, 20, skinTone.rgb || null);
+        drawTintedSprite(previewImgs.head, cx - 10, 60, 20, 20, skinTone.rgb);
+        if (hair === 'clasico') drawTintedSprite(previewImgs.hair, cx - 10, 57, 20, 20, null);
+        else drawCustomHair(cx, 70, 0, hair);
+        drawCustomJersey(cx, 90, 0, 22, 24, jersey, 'rgba(255,255,255,0.9)');
+        drawCustomShorts(cx, 92, 0, 22, 24, shorts, '#facc15');
+        if (avatar !== 'ninguno') {
+          octx.save();
+          octx.font = '15px system-ui, sans-serif';
+          octx.textAlign = 'center';
+          octx.textBaseline = 'middle';
+          octx.fillText(avatar, cx, 56);
+          octx.restore();
+        }
+
+        drawGamePixelBtn(`skin: ${skin.label}`, 24, 126, 302, 28);
+        drawGamePixelBtn(`piel: ${skinTone.label}`, 24, 158, 302, 28);
+        drawGamePixelBtn(`camisa: ${jersey}`, 24, 190, 302, 28);
+        drawGamePixelBtn(`short: ${shorts}`, 24, 222, 302, 28);
+        drawGamePixelBtn(`cabello: ${hair}`, 24, 254, 302, 28);
+        drawGamePixelBtn(`avatar: ${avatar === 'ninguno' ? 'ninguno' : avatar}`, 24, 286, 302, 28);
+        if (skin.id === 'custom') {
+          drawGamePixelBtn('editar color', 24, 318, 302, 28, '#fff', rgbToHex(state.customColors.t0s));
+        }
+        drawGamePixelBtn('< volver a ajustes', 24, 352, 302, 30, '#22c55e', 'rgba(20, 83, 45, 0.9)');
+      } else {
+        drawGamePixelText('mi perfil y camara', 26, 53, 0.56, 'left', '#93c5fd');
+        drawGamePixelBtn(`nombre: ${state.playerName}`, 24, 70, 302, 28);
+        drawGamePixelBtn(`mi camara: ${state.camMode}`, 24, 104, 302, 28, '#38bdf8');
+        drawGamePixelBtn('editar skin y avatar >', 24, 138, 302, 32, '#facc15', 'rgba(66, 32, 6, 0.72)');
+
+        drawGamePixelText('reglas de partida', 26, 182, 0.56, 'left', '#86efac');
+        drawGamePixelBtn(`equipos: ${state.p1Count} vs ${state.p2Count}`, 24, 202, 302, 30);
+        drawGamePixelBtn(PITCH_PRESETS[state.pitchIdx].label, 24, 238, 302, 30);
+        drawGamePixelBtn(`rondas: ${state.roundsTarget}`, 24, 274, 302, 30);
+        drawGamePixelBtn(`multi: ${state.teamControl}`, 24, 310, 302, 30);
       }
 
       // Right panel: Rooms
