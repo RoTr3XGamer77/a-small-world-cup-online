@@ -87,7 +87,8 @@ function formatCfgLabel(cfg) {
       ko_16: '8vos',
       ko_8: '4tos'
     };
-    extras.push(tnMap[cfg.tn] || 'torneo');
+    const rgTag = (cfg.rg && cfg.rg !== 'global') ? `-${cfg.rg}` : '';
+    extras.push((tnMap[cfg.tn] || 'torneo') + rgTag);
   }
   if (cfg && cfg.me && cfg.me !== 't90') {
     const meMap = { t25: '25s', t120: '120s', gg: '1gol', g3: '3g', g5: '5g', g7: '7g', g10: '10g' };
@@ -95,7 +96,6 @@ function formatCfgLabel(cfg) {
   }
   if (rd > 1) extras.push(`${rd}r`);
   if (cfg && cfg.ep) extras.push('prop');
-  if (cfg && cfg.ab === false) extras.push('sin-bots');
   return `${p1}v${p2} ${pitchWord}${extras.length ? ' ' + extras.join(' ') : ''}`;
 }
 
@@ -108,9 +108,10 @@ function normalizeCfg(raw) {
     rd: Number(c.rd) || 1,
     tc: c.tc || 'closest',
     ep: Boolean(c.ep),
-    ab: c.ab !== false,
+    ab: true,
     me: typeof c.me === 'string' ? c.me : 't90',
-    tn: typeof c.tn === 'string' ? c.tn : 'off'
+    tn: typeof c.tn === 'string' ? c.tn : 'off',
+    rg: typeof c.rg === 'string' ? c.rg : 'global'
   };
 }
 
