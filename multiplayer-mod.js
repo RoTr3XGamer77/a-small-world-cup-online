@@ -189,6 +189,14 @@
     _suddenDeathRound: false,
     _goalLimitReached: false,
     _goalLimitWinAt: 0,
+    _timeEndReached: false,
+    _timeEndWinAt: 0,
+    _overtimeNotified: false,
+    _matchEndedPendingWin: false,
+    _prevBallPos: null,
+    _roundNextTimer: null,
+    _onlineEndTimer: null,
+    _localWinTimer: null,
     currentRound: 1,
     oppSkinIdx: 1,
     _endingRoom: false,
@@ -915,17 +923,17 @@
             inst.x = W;
             inst.y = (355 + extraH) - Math.round(goalH / 2);
           } else if (tn === 't14') {
-            // t14 has hotspot (0, 0.5): spans [-26, goalW - 26] so whole 24px ball must cross inside x <= goalW - 2!
-            inst.width = goalW;
-            inst.height = Math.round(goalH * 0.92);
-            inst.x = -26;
-            inst.y = (355 + extraH) - Math.round(inst.height / 2) + 4;
+            // t14 has hotspot (0, 0.5): spans [-32, goalW - 18] so full 24px ball crosses line cleanly with zero net dead-zone
+            inst.width = goalW + 14;
+            inst.height = Math.round(goalH * 0.90);
+            inst.x = (state.mode === 'online' && state.role === 'guest') ? -9999 : -32;
+            inst.y = (355 + extraH) - Math.round(inst.height / 2) + 2;
           } else if (tn === 't19') {
-            // t19 has hotspot (0, 0.5): spans [W - goalW + 26, W + 26] so whole 24px ball must cross inside x >= W - goalW + 2!
-            inst.width = goalW;
-            inst.height = Math.round(goalH * 0.92);
-            inst.x = (W - goalW) + 26;
-            inst.y = (355 + extraH) - Math.round(inst.height / 2) + 4;
+            // t19 has hotspot (0, 0.5): spans [W - goalW + 18, W + 32] so full 24px ball crosses line cleanly with zero net dead-zone
+            inst.width = goalW + 14;
+            inst.height = Math.round(goalH * 0.90);
+            inst.x = (state.mode === 'online' && state.role === 'guest') ? -9999 : (W - goalW + 18);
+            inst.y = (355 + extraH) - Math.round(inst.height / 2) + 2;
           } else if (tn === 't28') {
             inst.width = Math.round(70 * scale);
             inst.height = Math.round(142 * scale);
@@ -954,14 +962,22 @@
               rebuildStaticPhysics(inst);
             } else if (tn === 't14') {
               state.shiftedPitchUids.add(inst.uid);
-              inst.width = 40;
-              inst.x = -16;
+              inst.width = 64;
+              inst.height = 126;
+              inst.x = (state.mode === 'online' && state.role === 'guest') ? -9999 : -32;
+              inst.y = 285;
               if (typeof inst.Na === 'function') inst.Na();
               if (typeof inst.ua === 'function') inst.ua();
             } else if (inst.x > 450 && inst.x < 750) {
               state.shiftedPitchUids.add(inst.uid);
-              if (tn === 't19') inst.x = (W - 50) + 26;
-              else inst.x += deltaX;
+              if (tn === 't19') {
+                inst.width = 64;
+                inst.height = 126;
+                inst.x = (state.mode === 'online' && state.role === 'guest') ? -9999 : (W - 32);
+                inst.y = 285;
+              } else {
+                inst.x += deltaX;
+              }
               if (typeof inst.Na === 'function') inst.Na();
               if (typeof inst.ua === 'function') inst.ua();
               if (tn === 't12') rebuildStaticPhysics(inst);
@@ -994,6 +1010,31 @@
           if (typeof inst.Na === 'function') inst.Na();
           if (typeof inst.ua === 'function') inst.ua();
         }
+      }
+    }
+  }
+
+  function ensureGoalSensorsForNormalPitch() {
+    const rt = ensureRuntime();
+    if (!rt || !rt.ja || rt.ja.name !== 'partita') return;
+    const isGuest = state.mode === 'online' && state.role === 'guest';
+    const W = 700;
+    const t14 = state.types['t14'] && state.types['t14'].i && state.types['t14'].i[0];
+    const t19 = state.types['t19'] && state.types['t19'].i && state.types['t19'].i[0];
+    if (t14) {
+      const targetX14 = isGuest ? -9999 : -32;
+      if (t14.x !== targetX14 || t14.width !== 64) {
+        t14.width = 64; t14.height = 126; t14.x = targetX14; t14.y = 287;
+        if (typeof t14.Na === 'function') t14.Na();
+        if (typeof t14.ua === 'function') t14.ua();
+      }
+    }
+    if (t19) {
+      const targetX19 = isGuest ? -9999 : (W - 32);
+      if (t19.x !== targetX19 || t19.width !== 64) {
+        t19.width = 64; t19.height = 126; t19.x = targetX19; t19.y = 287;
+        if (typeof t19.Na === 'function') t19.Na();
+        if (typeof t19.ua === 'function') t19.ua();
       }
     }
   }
@@ -2325,17 +2366,8 @@
           state.currentRound = 1;
           state.round0 = 0;
           state.round1 = 0;
-          state.lastScore0 = 0;
-          state.lastScore1 = 0;
-          state.lastBallUid = 0;
-          state.goalActive = false;
-          state.shiftedUids.clear();
-          state.shiftedPitchUids.clear();
-          state.shiftedP1Uids.clear();
-          setVar('score0', 0);
-          setVar('score1', 0);
-          setVar('tempo', 0);
-          setVar('tempoRecupero', 0);
+          state._suddenDeathRound = false;
+          resetMatchRuntimeCounters();
           goToLayout('partita');
           showInGameToast(`⚽ RONDA NÚMERO 1${state.roundsTarget > 1 ? ' DE ' + state.roundsTarget : ''} CARGADA`, 2200);
         }
@@ -3412,13 +3444,26 @@
     };
   }
 
+  function clearPendingMatchTimers() {
+    if (state._roundNextTimer) { clearTimeout(state._roundNextTimer); state._roundNextTimer = null; }
+    if (state._onlineEndTimer) { clearTimeout(state._onlineEndTimer); state._onlineEndTimer = null; }
+    if (state._localWinTimer) { clearTimeout(state._localWinTimer); state._localWinTimer = null; }
+  }
+
   function resetMatchRuntimeCounters() {
+    clearPendingMatchTimers();
     state.lastScore0 = 0;
     state.lastScore1 = 0;
     state.lastBallUid = 0;
     state.goalActive = false;
     state._goalLimitReached = false;
     state._goalLimitWinAt = 0;
+    state._timeEndReached = false;
+    state._timeEndWinAt = 0;
+    state._overtimeNotified = false;
+    state._matchEndedPendingWin = false;
+    state._prevBallPos = null;
+    state.lastSentVarsJson = '';
     state.shiftedUids.clear();
     state.shiftedPitchUids.clear();
     state.shiftedP1Uids.clear();
@@ -4196,13 +4241,21 @@
       return;
     }
 
-    // Never show the old country selection screen (selecaoNew/preMatch) — jump directly to partita
+    // Never show the old country selection screen (selecaoNew/preMatch)
     if (rt.ja.name === 'selecaoNew' || rt.ja.name === 'preMatch') {
-      goToLayout('partita');
+      if (state._matchEndedPendingWin || state._timeEndReached || state._goalLimitReached) {
+        state._matchEndedPendingWin = false;
+        state._timeEndReached = false;
+        state._goalLimitReached = false;
+        goToLayout('win');
+      } else {
+        goToLayout('partita');
+      }
       return;
     }
 
     if (rt.ja.name !== state.lastLayoutName) {
+      const prevL = state.lastLayoutName;
       state.lastLayoutName = rt.ja.name;
       state.matchInitDone = false;
       state.winHandled = false;
@@ -4210,6 +4263,15 @@
       state.goalActive = false;
       state._goalLimitReached = false;
       state._goalLimitWinAt = 0;
+      state._timeEndReached = false;
+      state._timeEndWinAt = 0;
+      state._overtimeNotified = false;
+      state._prevBallPos = null;
+      if (rt.ja.name === 'titolo' && prevL === 'win') {
+        clearPendingMatchTimers();
+        state._suddenDeathRound = false;
+        state._matchEndedPendingWin = false;
+      }
       p2Drag.active = false;
       p2Drag.pointerId = null;
       state.shiftedUids.clear();
@@ -4257,10 +4319,19 @@
         : ((state.mode === 'online' && state.peerLook && state.peerLook.name)
           ? state.peerLook.name
           : (state.mode === 'cpu' ? 'CPU' : 'J2'));
-      const n1 = (state.mode === 'online' && state.role === 'guest') ? oppN : myN;
-      const n2 = (state.mode === 'online' && state.role === 'guest') ? myN : oppN;
+      const n1 = state.mode === 'online'
+        ? ((state.slotLooks['0_0'] && state.slotLooks['0_0'].name) || (state.myTeam === 0 ? myN : 'AZUL'))
+        : myN;
+      const n2 = state.mode === 'online'
+        ? ((state.slotLooks['1_0'] && state.slotLooks['1_0'].name) || (state.myTeam === 1 ? myN : oppN))
+        : (state.mode === 'cpu' ? 'CPU' : 'J2');
       setVar('team0name', n1);
       setVar('team1name', n2);
+
+      // Keep goal sensors accurately calibrated on ALL pitch scales (and disabled on Online Guest!)
+      if (state.pitchScale <= 1) {
+        ensureGoalSensorsForNormalPitch();
+      }
 
       // Keep native SpriteFont t17 / t18 anchored relative to the live center timer (t21) on any screen size
       const t21 = state.types['t21'] && state.types['t21'].i && state.types['t21'].i[0];
@@ -4303,22 +4374,45 @@
         : getMatchEndPreset();
       if (ballObj && ballObj.rb) {
         if (state.mode === 'online' && state.role === 'guest') {
+          ballObj.rb[3] = 0;
           ballObj.rb[7] = 99999;
           ballObj.rb[5] = 99999;
         } else {
+          // Swept anti-tunneling goal catch for supersonic shots (Host / CPU / Local)
+          if (ballObj.rb[3] === 0 && !state._goalLimitReached && !state._timeEndReached && state._prevBallPos) {
+            const pScale = state.pitchScale || 1;
+            const Wg = Math.round(700 * pScale);
+            const exH = (state.propScale && pScale > 1) ? (Math.round(400 * pScale) - 400) : 0;
+            const goalW = exH > 0 ? Math.round(50 * pScale) : 50;
+            const goalH = exH > 0 ? Math.round(140 * pScale) : 140;
+            const gTop = (355 + exH) - goalH + 6;
+            const gBot = (355 + exH) - 6;
+            const prevX = state._prevBallPos.x;
+            const prevY = state._prevBallPos.y;
+            const inMouthY = (ballObj.y >= gTop && ballObj.y <= gBot) || (prevY >= gTop && prevY <= gBot);
+            if (inMouthY && ((prevX > goalW - 14 && ballObj.x < -30) || (ballObj.x < 0 && ballObj.x >= -32))) {
+              movePhysicsInstCleanly(ballObj, Math.max(-10, goalW - 24), clamp(ballObj.y, gTop + 6, gBot - 6));
+            } else if (inMouthY && ((prevX < Wg - goalW + 14 && ballObj.x > Wg + 30) || (ballObj.x > Wg && ballObj.x <= Wg + 32))) {
+              movePhysicsInstCleanly(ballObj, Math.min(Wg + 10, Wg - goalW + 24), clamp(ballObj.y, gTop + 6, gBot - 6));
+            }
+          }
+          state._prevBallPos = { x: ballObj.x, y: ballObj.y };
+
           // rb[7] = tick interval in seconds (1.0 = 1°/s); rb[5] = duration limit!
           ballObj.rb[7] = 1;
-          if (matchEnd.type === 'time') {
-            ballObj.rb[5] = matchEnd.val;
-            if (matchEnd.val === 25 && (Number(getVar('tempoRecupero')) || 0) > 0) {
-              setVar('tempoRecupero', 0);
-            }
-          } else {
+          if ((Number(getVar('tempoRecupero')) || 0) !== 0) {
+            setVar('tempoRecupero', 0);
+          }
+
+          if (matchEnd.type === 'goals') {
             ballObj.rb[5] = 99999;
             const reached = ((curS0 || 0) >= matchEnd.val || (curS1 || 0) >= matchEnd.val);
             if (reached && !state._goalLimitReached) {
               state._goalLimitReached = true;
-              state._goalLimitWinAt = now + 750;
+              state._goalLimitWinAt = now + 850;
+              ballObj.rb[3] = 999;
+              ballObj.rb[4] = 0;
+              playGameSound('fischio_end', -6);
               const goalTxt = matchEnd.val === 1 ? '🥇 ¡GOL DE ORO! PARTIDO GANADO' : `🎯 ¡META DE ${matchEnd.val} GOLES ALCANZADA!`;
               showInGameToast(goalTxt, 2400);
               if (state.mode === 'online' && state.role === 'host') {
@@ -4326,10 +4420,55 @@
               }
             }
             if (state._goalLimitReached) {
-              if (ballObj.rb[3] === 99) ballObj.rb[3] = 0;
+              ballObj.rb[3] = 999;
+              ballObj.rb[4] = 0;
               if (now >= state._goalLimitWinAt) {
                 state._goalLimitReached = false;
                 state._goalLimitWinAt = 0;
+                state._matchEndedPendingWin = true;
+                if (state.rt) state.rt.Je = 1;
+                state._slowMoStartedAt = 0;
+                goToLayout('win');
+                return;
+              }
+            }
+          } else {
+            ballObj.rb[5] = matchEnd.val;
+            const curT = Number(getVar('tempo')) || 0;
+            if (curT >= matchEnd.val) {
+              if ((curS0 || 0) === (curS1 || 0)) {
+                if (!state._overtimeNotified) {
+                  state._overtimeNotified = true;
+                  const otTxt = '⚡ EMPATE · ¡TIEMPO EXTRA GOL DE ORO!';
+                  showInGameToast(otTxt, 2600);
+                  if (state.mode === 'online' && state.role === 'host') {
+                    sendWs({ type: 'round_toast', txt: otTxt, r0: state.round0, r1: state.round1, cr: state.currentRound });
+                  }
+                }
+              } else if (!state._timeEndReached && (ballObj.rb[3] === 0 || ballObj.rb[3] >= 99)) {
+                state._timeEndReached = true;
+                state._timeEndWinAt = now + 1000;
+                if (ballObj.rb[3] !== 999) {
+                  playCelebrationAudio();
+                }
+                ballObj.rb[3] = 999;
+                ballObj.rb[4] = 0;
+                const ftTxt = `⏱️ FIN DEL TIEMPO (${curS0 || 0} - ${curS1 || 0})`;
+                showInGameToast(ftTxt, 2400);
+                if (state.mode === 'online' && state.role === 'host') {
+                  sendWs({ type: 'round_toast', txt: ftTxt, r0: state.round0, r1: state.round1, cr: state.currentRound });
+                }
+              }
+            }
+            if (state._timeEndReached) {
+              ballObj.rb[3] = 999;
+              ballObj.rb[4] = 0;
+              if (now >= state._timeEndWinAt) {
+                state._timeEndReached = false;
+                state._timeEndWinAt = 0;
+                state._matchEndedPendingWin = true;
+                if (state.rt) state.rt.Je = 1;
+                state._slowMoStartedAt = 0;
                 goToLayout('win');
                 return;
               }
@@ -4443,9 +4582,13 @@
         if (s0 > s1) state.round0++;
         else if (s1 > s0) state.round1++;
         const myName = state.playerName || 'J1';
-        const oppName = (state.mode === 'online' && state.peerLook && state.peerLook.name) ? state.peerLook.name : (state.mode === 'cpu' ? 'CPU' : 'J2');
-        const n1 = myName;
-        const n2 = oppName;
+        const oppFallback = (state.mode === 'online' && state.peerLook && state.peerLook.name) ? state.peerLook.name : (state.mode === 'cpu' ? 'CPU' : 'J2');
+        const n1 = state.mode === 'online'
+          ? ((state.slotLooks['0_0'] && state.slotLooks['0_0'].name) || myName)
+          : myName;
+        const n2 = state.mode === 'online'
+          ? ((state.slotLooks['1_0'] && state.slotLooks['1_0'].name) || oppFallback)
+          : (state.mode === 'cpu' ? 'CPU' : 'J2');
         const needed = Math.floor(state.roundsTarget / 2) + 1;
         const moreRounds = state.roundsTarget > 1 && (
           (state.currentRound < state.roundsTarget && (state.roundsTarget === 2 || (state.round0 < needed && state.round1 < needed))) ||
@@ -4454,6 +4597,7 @@
 
         if (!moreRounds) {
           state._suddenDeathRound = false;
+          state._matchEndedPendingWin = false;
           if (state.mode === 'online' && state.tournament && state.tournament.active) {
             advanceTournamentAfterMatch(s0, s1);
             const tPayload = sanitizeTournamentForNet(state.tournament);
@@ -4472,12 +4616,14 @@
             }
           } else {
             const champ = state.round0 > state.round1 ? n1 : (state.round1 > state.round0 ? n2 : (s0 >= s1 ? n1 : n2));
-            triggerCelebration(champ, state.roundsTarget > 1 ? '¡GANADOR DE LA SERIE!' : '¡GANADOR DEL PARTIDO!', `${state.round0} - ${state.round1}`);
-            showInGameToast(`🏆 ¡CAMPEÓN: ${champ}! (${state.round0} - ${state.round1})`, 4200);
+            const finalScoreTxt = state.roundsTarget > 1 ? `${state.round0} - ${state.round1}` : `${s0} - ${s1}`;
+            triggerCelebration(champ, state.roundsTarget > 1 ? '¡GANADOR DE LA SERIE!' : '¡GANADOR DEL PARTIDO!', finalScoreTxt);
+            showInGameToast(`🏆 ¡CAMPEÓN: ${champ}! (${finalScoreTxt})`, 4200);
             if (state.mode === 'online' && !state._endingRoom) {
               state._endingRoom = true;
-              sendWs({ type: 'match_over', champ, r0: state.round0, r1: state.round1 });
-              setTimeout(() => {
+              sendWs({ type: 'match_over', champ, r0: state.roundsTarget > 1 ? state.round0 : s0, r1: state.roundsTarget > 1 ? state.round1 : s1 });
+              state._onlineEndTimer = setTimeout(() => {
+                state._onlineEndTimer = null;
                 state._endingRoom = false;
                 if (state.mode === 'online') {
                   sendWs({ type: 'end_match' });
@@ -4486,7 +4632,8 @@
                 }
               }, 4200);
             } else if (state.roundsTarget > 1) {
-              setTimeout(() => {
+              state._localWinTimer = setTimeout(() => {
+                state._localWinTimer = null;
                 if (state.rt && state.rt.ja && state.rt.ja.name === 'win') {
                   goToLayout('titolo');
                 }
@@ -4496,6 +4643,7 @@
         } else {
           const isTieBreak = state.currentRound >= state.roundsTarget && state.round0 === state.round1;
           state._suddenDeathRound = isTieBreak;
+          state._matchEndedPendingWin = false;
           state.currentRound++;
           const nextR = state.currentRound;
           const endTxt = isTieBreak
@@ -4506,21 +4654,12 @@
           if (state.mode === 'online' && state.role === 'host') {
             sendWs({ type: 'round_toast', txt: endTxt, r0: state.round0, r1: state.round1, cr: nextR });
           }
-          setTimeout(() => {
+          state._roundNextTimer = setTimeout(() => {
+            state._roundNextTimer = null;
             if (state.rt && state.rt.ja && (state.rt.ja.name === 'win' || state.rt.ja.name === 'partita')) {
-              setVar('score0', 0);
-              setVar('score1', 0);
-              setVar('tempo', 0);
-              setVar('tempoRecupero', 0);
+              resetMatchRuntimeCounters();
               if (state.rt) state.rt.Je = 1;
               state._slowMoStartedAt = 0;
-              state.lastScore0 = 0;
-              state.lastScore1 = 0;
-              state.lastBallUid = 0;
-              state.goalActive = false;
-              state.shiftedUids.clear();
-              state.shiftedPitchUids.clear();
-              state.shiftedP1Uids.clear();
               if (state.mode === 'online' && state.role === 'host') {
                 sendWs({
                   type: 'start_match',
@@ -5158,7 +5297,7 @@
       octx.beginPath();
       octx.arc(166, 25, 4, 0, Math.PI * 2);
       octx.fill();
-      drawGamePixelText('v79', 176, 19, 0.46, 'left', '#86efac');
+      drawGamePixelText('v81', 176, 19, 0.46, 'left', '#86efac');
 
       const netBtnLbl = state.netKind === 'p2p' ? 'red: global' : (state.netKind === 'ws' ? 'red: local / wifi' : 'red: bluetooth');
       drawGamePixelBtn(netBtnLbl, 344, 13, 200, 24, state.netKind === 'bt' ? '#c084fc' : '#38bdf8');
