@@ -157,7 +157,12 @@
     allowP2Impulse: false,
     suppressP1Touch: false,
     lobbyOpen: false,
-    hubTab: 'sala', // 'sala' | 'partido' | 'torneo' | 'perfil'
+    hubTab: 'sala', // 'sala' | 'torneo' | 'perfil'
+    creatingRoomConfig: false,
+    roomSettingsOpen: false,
+    filterType: 'all', // 'all' | 'match' | 'tourney'
+    filterTeams: 0, // 0 = all, 1..5
+    filterRounds: 0, // 0 = all, 1|2|3|5|7
     snapBuffer: [],
     lastSentVarsJson: '',
     lastSentCfgJson: '',
@@ -1241,13 +1246,48 @@
 
   function openLobby(tabName) {
     state.lobbyOpen = true;
-    state.hubTab = (tabName === 'partido' || tabName === 'torneo' || tabName === 'perfil') ? tabName : 'sala';
+    state.creatingRoomConfig = (tabName === 'partido');
+    state.roomSettingsOpen = false;
+    state.hubTab = (tabName === 'torneo' || tabName === 'perfil') ? tabName : 'sala';
     connectWs();
   }
 
   function closeLobby() {
     finishInlineEdit();
+    state.creatingRoomConfig = false;
+    state.roomSettingsOpen = false;
     state.lobbyOpen = false;
+  }
+
+  function getFilteredPublicRooms() {
+    return (state.publicRooms || []).filter((r) => {
+      const cfg = (r && r.cfg) ? r.cfg : {};
+      const isTour = cfg.tn && cfg.tn !== 'off';
+      if (state.filterType === 'match' && isTour) return false;
+      if (state.filterType === 'tourney' && !isTour) return false;
+      if (state.filterTeams > 0) {
+        const p1 = Number(cfg.p1 || 1);
+        const p2 = Number(cfg.p2 || 1);
+        if (p1 !== state.filterTeams || p2 !== state.filterTeams) return false;
+      }
+      if (state.filterRounds > 0) {
+        const rd = Number(cfg.rd || 1);
+        if (rd !== state.filterRounds) return false;
+      }
+      return true;
+    });
+  }
+
+  function cycleRoomFilter(kind) {
+    if (kind === 'type') {
+      state.filterType = state.filterType === 'all' ? 'match' : (state.filterType === 'match' ? 'tourney' : 'all');
+    } else if (kind === 'teams') {
+      state.filterTeams = (state.filterTeams + 1) % 6; // 0, 1..5
+    } else if (kind === 'rounds') {
+      const opts = [0, 1, 2, 3, 5, 7];
+      const idx = opts.indexOf(state.filterRounds);
+      state.filterRounds = opts[(idx + 1) % opts.length];
+    }
   }
 
   function playGameSound(soundName, volDb) {
@@ -1828,9 +1868,9 @@
     // Finish active inline edit if clicking outside the active text box
     if (state.editingField === 'name' && !(state.hubTab === 'perfil' && pt.x >= 36 && pt.x <= 246 && pt.y >= 292 && pt.y <= 328)) {
       finishInlineEdit();
-    } else if (state.editingField === 'code' && !(state.hubTab === 'sala' && !state.roomCode && pt.x >= 28 && pt.x <= 214 && pt.y >= 236 && pt.y <= 268)) {
+    } else if (state.editingField === 'code' && !(state.hubTab === 'sala' && !state.roomCode && !state.creatingRoomConfig && pt.x >= 28 && pt.x <= 214 && pt.y >= 170 && pt.y <= 204)) {
       finishInlineEdit();
-    } else if (state.editingField === 'wsip' && !(state.hubTab === 'sala' && !state.roomCode && pt.x >= 28 && pt.x <= 330 && pt.y >= 278 && pt.y <= 308)) {
+    } else if (state.editingField === 'wsip' && !(state.hubTab === 'sala' && !state.roomCode && !state.creatingRoomConfig && pt.x >= 28 && pt.x <= 330 && pt.y >= 262 && pt.y <= 294)) {
       finishInlineEdit();
     }
 
@@ -1847,75 +1887,117 @@
       }
     }
 
-    // 4-Tab Navigation Bar (y: 48..74)
+    // 3-Tab Navigation Bar (y: 48..74): SALAS | TORNEO | PERFIL
     if (pt.y >= 48 && pt.y <= 74) {
-      if (pt.x >= 16 && pt.x <= 178) { state.hubTab = 'sala'; return; }
-      if (pt.x >= 184 && pt.x <= 346) { state.hubTab = 'partido'; return; }
-      if (pt.x >= 352 && pt.x <= 514) { state.hubTab = 'torneo'; return; }
-      if (pt.x >= 520 && pt.x <= 684) { state.hubTab = 'perfil'; return; }
+      if (pt.x >= 16 && pt.x <= 234) { state.hubTab = 'sala'; return; }
+      if (pt.x >= 241 && pt.x <= 459) { state.hubTab = 'torneo'; return; }
+      if (pt.x >= 466 && pt.x <= 684) { state.hubTab = 'perfil'; return; }
     }
 
-    // TAB 1: SALAS
+    // TAB 1: SALAS (Create w/ unfolded match options, Join, Filter Public Rooms, Waiting Room)
     if (state.hubTab === 'sala') {
       if (!state.roomCode) {
-        if (pt.x >= 28 && pt.x <= 330) {
-          if (pt.y >= 90 && pt.y <= 138) {
-            state.hubTab = 'partido';
-            return;
-          }
-          if (pt.y >= 150 && pt.y <= 182) {
-            state.isPublicRoom = !state.isPublicRoom;
-            return;
-          }
-          if (pt.y >= 190 && pt.y <= 226) {
-            if (state.netKind === 'p2p') startP2PHost();
-            else connectWs(() => sendWs({
-              type: 'create_room',
-              isPublic: state.isPublicRoom,
-              hostName: state.playerName,
-              look: getMyLook(),
-              cfg: getCurrentRulesCfg()
-            }));
-            return;
-          }
-          if (pt.y >= 236 && pt.y <= 268) {
-            if (pt.x <= 214) {
-              startInlineEdit('code', { x: 28, y: 236, w: 186, h: 32 });
-            } else if (pt.x >= 222) {
-              finishInlineEdit();
-              const code = (state.joinCodeInput || '').trim().toUpperCase();
-              if (code.length < 4) setStatusMsg('ingresa 4 letras', true);
-              else if (state.netKind === 'p2p') startP2PGuest(code);
-              else connectWs(() => sendWs({ type: 'join_room', code, playerName: state.playerName, look: getMyLook() }));
+        if (pt.x >= 24 && pt.x <= 334) {
+          if (state.creatingRoomConfig) {
+            // 2-col compact match config grid (rows at y: 104, 144, 184, 224, h: 32)
+            const colL = pt.x >= 26 && pt.x <= 174;
+            const colR = pt.x >= 182 && pt.x <= 330;
+            if (pt.y >= 104 && pt.y <= 136) {
+              if (colL) state.isPublicRoom = !state.isPublicRoom;
+              else if (colR) cycleTeams();
+              return;
+            }
+            if (pt.y >= 144 && pt.y <= 176) {
+              if (colL) cyclePitch();
+              else if (colR) cyclePropScale();
+              return;
+            }
+            if (pt.y >= 184 && pt.y <= 216) {
+              if (colL) cycleMatchEnd();
+              else if (colR) cycleRounds();
+              return;
+            }
+            if (pt.y >= 224 && pt.y <= 256) {
+              if (colL) cycleMultiControl();
+              else if (colR) cycleCamMode();
+              return;
+            }
+            if (pt.y >= 310 && pt.y <= 346) {
+              if (pt.x >= 26 && pt.x <= 130) {
+                state.creatingRoomConfig = false;
+                return;
+              }
+              if (pt.x >= 138 && pt.x <= 330) {
+                state.creatingRoomConfig = false;
+                if (state.netKind === 'p2p') startP2PHost();
+                else connectWs(() => sendWs({
+                  type: 'create_room',
+                  isPublic: state.isPublicRoom,
+                  hostName: state.playerName,
+                  look: getMyLook(),
+                  cfg: getCurrentRulesCfg()
+                }));
+                return;
+              }
             }
             return;
-          }
-          if (state.netKind !== 'p2p' && pt.y >= 278 && pt.y <= 308) {
-            if (state.netKind === 'bt' && pt.x <= 190) {
-              triggerBluetoothScan();
-            } else {
-              const ipBox = state.netKind === 'bt' ? { x: 196, y: 278, w: 134, h: 30 } : { x: 28, y: 278, w: 302, h: 30 };
-              startInlineEdit('wsip', ipBox);
-            }
-            return;
-          }
-        }
-        // Refresh button (x: 568..676, y: 86..108) + Public rooms list (x 352..682, y 114..334)
-        if (pt.x >= 568 && pt.x <= 676 && pt.y >= 84 && pt.y <= 110) {
-          if (state.netKind === 'p2p') {
-            fetchFirebaseRooms();
           } else {
-            connectWs(() => sendNet({ type: 'list_rooms' }));
+            if (pt.y >= 112 && pt.y <= 154) {
+              state.creatingRoomConfig = true;
+              return;
+            }
+            if (pt.y >= 170 && pt.y <= 204) {
+              if (pt.x <= 214) {
+                startInlineEdit('code', { x: 28, y: 170, w: 186, h: 34 });
+              } else if (pt.x >= 222) {
+                finishInlineEdit();
+                const code = (state.joinCodeInput || '').trim().toUpperCase();
+                if (code.length < 4) setStatusMsg('ingresa 4 letras', true);
+                else if (state.netKind === 'p2p') startP2PGuest(code);
+                else connectWs(() => sendWs({ type: 'join_room', code, playerName: state.playerName, look: getMyLook() }));
+              }
+              return;
+            }
+            if (pt.y >= 218 && pt.y <= 250) {
+              cycleCamMode();
+              return;
+            }
+            if (state.netKind !== 'p2p' && pt.y >= 262 && pt.y <= 294) {
+              if (state.netKind === 'bt' && pt.x <= 190) {
+                triggerBluetoothScan();
+              } else {
+                const ipBox = state.netKind === 'bt' ? { x: 196, y: 262, w: 134, h: 32 } : { x: 28, y: 262, w: 302, h: 32 };
+                startInlineEdit('wsip', ipBox);
+              }
+              return;
+            }
           }
-          setStatusMsg('actualizando salas...');
-          return;
         }
+        // Right panel: Refresh (x:568..676, y:84..110), Filters (y:112..136), Rooms (y:142..318), Clear filters (y:320..344)
         if (pt.x >= 352 && pt.x <= 682) {
-          const listStartY = 114;
+          if (pt.x >= 568 && pt.x <= 676 && pt.y >= 84 && pt.y <= 110) {
+            if (state.netKind === 'p2p') fetchFirebaseRooms();
+            else connectWs(() => sendNet({ type: 'list_rooms' }));
+            setStatusMsg('actualizando salas...');
+            return;
+          }
+          if (pt.y >= 112 && pt.y <= 136) {
+            if (pt.x >= 356 && pt.x <= 468) { cycleRoomFilter('type'); return; }
+            if (pt.x >= 472 && pt.x <= 572) { cycleRoomFilter('teams'); return; }
+            if (pt.x >= 576 && pt.x <= 676) { cycleRoomFilter('rounds'); return; }
+          }
+          if (pt.y >= 320 && pt.y <= 344 && pt.x >= 440 && pt.x <= 592) {
+            state.filterType = 'all';
+            state.filterTeams = 0;
+            state.filterRounds = 0;
+            return;
+          }
+          const listStartY = 142;
           const rowH = 44;
-          if (pt.y >= listStartY && pt.y <= listStartY + rowH * 5) {
+          const filteredRooms = getFilteredPublicRooms();
+          if (pt.y >= listStartY && pt.y <= listStartY + rowH * 4) {
             const idx = Math.floor((pt.y - listStartY) / rowH);
-            const room = state.publicRooms[idx];
+            const room = filteredRooms[idx];
             const maxP = (room && room.maxPlayers) || 2;
             if (room && room.players < maxP) {
               if (state.netKind === 'p2p') startP2PGuest(room.code);
@@ -1926,15 +2008,46 @@
         }
       } else {
         // Inside Waiting Room
-        if (pt.x >= 28 && pt.x <= 330 && pt.y >= 304 && pt.y <= 340) {
-          if (state.role === 'guest') {
-            sendWs({ type: 'swap_team' });
-          } else {
-            setStatusMsg('anfitrion juega en equipo azul');
+        if (pt.x >= 24 && pt.x <= 334) {
+          if (state.roomSettingsOpen) {
+            const colL = pt.x >= 26 && pt.x <= 174;
+            const colR = pt.x >= 182 && pt.x <= 330;
+            if (pt.y >= 224 && pt.y <= 256 && colR) { cycleCamMode(); return; }
+            if (pt.y >= 310 && pt.y <= 346) { state.roomSettingsOpen = false; return; }
+            if (state.role === 'guest') {
+              if (pt.y >= 104 && pt.y <= 256) setStatusMsg('solo el anfitrion edita las reglas', true);
+              return;
+            }
+            if (pt.y >= 104 && pt.y <= 136) {
+              if (colL) cycleTeams();
+              else if (colR) cyclePitch();
+              return;
+            }
+            if (pt.y >= 144 && pt.y <= 176) {
+              if (colL) cyclePropScale();
+              else if (colR) cycleMatchEnd();
+              return;
+            }
+            if (pt.y >= 184 && pt.y <= 216) {
+              if (colL) cycleRounds();
+              else if (colR) cycleMultiControl();
+              return;
+            }
+            return;
+          } else if (pt.y >= 304 && pt.y <= 340 && pt.x >= 28 && pt.x <= 330) {
+            if (state.role === 'guest') {
+              sendWs({ type: 'swap_team' });
+            } else {
+              state.roomSettingsOpen = true;
+            }
+            return;
           }
-          return;
         }
         if (pt.x >= 364 && pt.x <= 670) {
+          if (pt.y >= 130 && pt.y <= 168) {
+            state.roomSettingsOpen = !state.roomSettingsOpen;
+            return;
+          }
           if (pt.y >= 176 && pt.y <= 208) {
             const base = state.netKind === 'p2p' ? location.origin : (state.lanUrl || location.origin);
             const url = `${base}${location.pathname}?room=${state.roomCode}`;
@@ -1955,6 +2068,7 @@
           }
           if (pt.y >= 274 && pt.y <= 308) {
             const wasHost = state.role === 'host';
+            state.roomSettingsOpen = false;
             leaveOrCloseCurrentRoom(false);
             setStatusMsg(wasHost ? 'sala borrada' : 'saliste de la sala');
             if (state.netKind === 'p2p') fetchFirebaseRooms();
@@ -1965,32 +2079,7 @@
       return;
     }
 
-    // TAB 2: PARTIDO (no bots toggle, clean rule cards + visual pitch diagram)
-    if (state.hubTab === 'partido') {
-      if (pt.x >= 366 && pt.x <= 674 && pt.y >= 208 && pt.y <= 244) {
-        cycleCamMode();
-        return;
-      }
-      if (state.roomCode && state.role === 'guest') {
-        if ((pt.x >= 26 && pt.x <= 334 && pt.y >= 108 && pt.y <= 294) || (pt.x >= 366 && pt.x <= 674 && pt.y >= 108 && pt.y <= 194)) {
-          setStatusMsg('solo el anfitrion edita las reglas', true);
-        }
-        return;
-      }
-      if (pt.x >= 26 && pt.x <= 334) {
-        if (pt.y >= 108 && pt.y <= 144) { cycleTeams(); return; }
-        if (pt.y >= 158 && pt.y <= 194) { cyclePitch(); return; }
-        if (pt.y >= 208 && pt.y <= 244) { cyclePropScale(); return; }
-        if (pt.y >= 258 && pt.y <= 294) { cycleMatchEnd(); return; }
-      }
-      if (pt.x >= 366 && pt.x <= 674) {
-        if (pt.y >= 108 && pt.y <= 144) { cycleRounds(); return; }
-        if (pt.y >= 158 && pt.y <= 194) { cycleMultiControl(); return; }
-      }
-      return;
-    }
-
-    // TAB 3: TORNEO
+    // TAB 2: TORNEO
     if (state.hubTab === 'torneo') {
       if (state.roomCode && state.role === 'guest') {
         if (pt.x >= 294 && pt.x <= 666 && pt.y >= 118 && pt.y <= 260) {
@@ -2095,8 +2184,8 @@
       const normY = pt.y * (400 / lhL);
       const isTextFieldTap =
         (state.hubTab === 'perfil' && normX >= 36 && normX <= 246 && normY >= 292 && normY <= 328) ||
-        (state.hubTab === 'sala' && !state.roomCode && normX >= 28 && normX <= 214 && normY >= 236 && normY <= 268) ||
-        (state.hubTab === 'sala' && !state.roomCode && state.netKind !== 'p2p' && normX >= 28 && normX <= 330 && normY >= 278 && normY <= 308 && (state.netKind === 'ws' || normX > 190));
+        (state.hubTab === 'sala' && !state.roomCode && !state.creatingRoomConfig && normX >= 28 && normX <= 214 && normY >= 170 && normY <= 204) ||
+        (state.hubTab === 'sala' && !state.roomCode && !state.creatingRoomConfig && state.netKind !== 'p2p' && normX >= 28 && normX <= 330 && normY >= 262 && normY <= 294 && (state.netKind === 'ws' || normX > 190));
       e.stopImmediatePropagation();
       e.stopPropagation();
       if (!isTextFieldTap) e.preventDefault();
@@ -4901,11 +4990,14 @@
         octx.strokeRect(bx, by, bw, bh);
 
         const pScale = PITCH_PRESETS[state.pitchIdx].scale || 1;
-        const maxPw = bw - 40;
+        const compactPitch = bh < 56;
+        const maxPw = compactPitch ? Math.round(bw * 0.44) : (bw - 40);
         const pw = Math.round(maxPw * Math.min(1, 0.45 + (pScale - 1) * 0.18));
-        const ph = state.propScale ? Math.round(Math.min(bh - 28, Math.max(30, 32 * Math.min(1.6, 1 + (pScale - 1) * 0.18)))) : 36;
-        const px = bx + Math.round((bw - pw) / 2);
-        const py = by + Math.round((bh - 15 - ph) / 2);
+        const ph = compactPitch
+          ? (state.propScale ? 28 : 20)
+          : (state.propScale ? Math.round(Math.min(bh - 28, Math.max(30, 32 * Math.min(1.6, 1 + (pScale - 1) * 0.18)))) : 36);
+        const px = compactPitch ? (bx + 14) : (bx + Math.round((bw - pw) / 2));
+        const py = compactPitch ? (by + Math.round((bh - ph) / 2)) : (by + Math.round((bh - 15 - ph) / 2));
 
         octx.fillStyle = '#15803d';
         octx.fillRect(px, py, pw, ph);
@@ -4915,8 +5007,8 @@
         octx.lineWidth = 1.5;
         octx.strokeRect(px, py, pw, ph);
         // Penalty boxes
-        const boxW = Math.max(10, Math.round(pw * 0.14));
-        const boxH = Math.max(16, Math.round(ph * 0.62));
+        const boxW = Math.max(8, Math.round(pw * 0.14));
+        const boxH = Math.max(12, Math.round(ph * 0.62));
         octx.strokeRect(px, py + Math.round((ph - boxH) / 2), boxW, boxH);
         octx.strokeRect(px + pw - boxW, py + Math.round((ph - boxH) / 2), boxW, boxH);
         octx.beginPath();
@@ -4924,35 +5016,40 @@
         octx.lineTo(px + pw / 2, py + ph);
         octx.stroke();
         octx.beginPath();
-        octx.arc(px + pw / 2, py + ph / 2, Math.max(4, ph * 0.18), 0, Math.PI * 2);
+        octx.arc(px + pw / 2, py + ph / 2, Math.max(3, ph * 0.18), 0, Math.PI * 2);
         octx.stroke();
         // Goals
-        const gh = Math.max(12, Math.round(ph * 0.42));
+        const gh = Math.max(10, Math.round(ph * 0.42));
         octx.fillStyle = '#e2e8f0';
-        octx.fillRect(px - 4, py + Math.round((ph - gh) / 2), 4, gh);
-        octx.fillRect(px + pw, py + Math.round((ph - gh) / 2), 4, gh);
+        octx.fillRect(px - 3, py + Math.round((ph - gh) / 2), 3, gh);
+        octx.fillRect(px + pw, py + Math.round((ph - gh) / 2), 3, gh);
         // Team dots
         for (let i = 0; i < state.p1Count; i++) {
           const dy = py + Math.round(((i + 1) / (state.p1Count + 1)) * ph);
           octx.fillStyle = '#38bdf8';
           octx.beginPath();
-          octx.arc(px + pw * 0.24 + (i % 2) * 10, dy, 3.2, 0, Math.PI * 2);
+          octx.arc(px + pw * 0.24 + (i % 2) * 8, dy, 2.8, 0, Math.PI * 2);
           octx.fill();
         }
         for (let i = 0; i < state.p2Count; i++) {
           const dy = py + Math.round(((i + 1) / (state.p2Count + 1)) * ph);
           octx.fillStyle = '#f87171';
           octx.beginPath();
-          octx.arc(px + pw * 0.76 - (i % 2) * 10, dy, 3.2, 0, Math.PI * 2);
+          octx.arc(px + pw * 0.76 - (i % 2) * 8, dy, 2.8, 0, Math.PI * 2);
           octx.fill();
         }
         // Center pulsing ball
-        const ballR = 3.2 + 0.5 * Math.sin(now / 260);
+        const ballR = (compactPitch ? 2.6 : 3.2) + 0.5 * Math.sin(now / 260);
         octx.fillStyle = '#ffffff';
         octx.beginPath();
         octx.arc(px + pw / 2, py + ph / 2, ballR, 0, Math.PI * 2);
         octx.fill();
-        drawGamePixelText(`${state.p1Count}v${state.p2Count} · ${pScale}x · ${state.propScale ? 'proporcional' : 'solo ancho'}`, bx + bw / 2, by + bh - 15, 0.44, 'center', '#86efac');
+        if (compactPitch) {
+          drawGamePixelText(`${state.p1Count}v${state.p2Count} · ${pScale}x`, bx + bw - 12, by + 7, 0.44, 'right', '#facc15');
+          drawGamePixelText(state.propScale ? 'proporcional' : 'solo ancho', bx + bw - 12, by + 23, 0.40, 'right', '#86efac');
+        } else {
+          drawGamePixelText(`${state.p1Count}v${state.p2Count} · ${pScale}x · ${state.propScale ? 'proporcional' : 'solo ancho'}`, bx + bw / 2, by + bh - 15, 0.44, 'center', '#86efac');
+        }
         octx.restore();
       };
 
@@ -4967,18 +5064,17 @@
       octx.beginPath();
       octx.arc(166, 25, 4, 0, Math.PI * 2);
       octx.fill();
-      drawGamePixelText('v78', 176, 19, 0.46, 'left', '#86efac');
+      drawGamePixelText('v79', 176, 19, 0.46, 'left', '#86efac');
 
       const netBtnLbl = state.netKind === 'p2p' ? 'red: global' : (state.netKind === 'ws' ? 'red: local / wifi' : 'red: bluetooth');
       drawGamePixelBtn(netBtnLbl, 344, 13, 200, 24, state.netKind === 'bt' ? '#c084fc' : '#38bdf8');
       drawGamePixelBtn('volver', 554, 13, 128, 24, '#f87171', 'rgba(127, 29, 29, 0.68)');
 
-      // 4-Tab Navigation Bar
+      // 3-Tab Navigation Bar: SALAS | TORNEO | PERFIL
       const tabs = [
-        { id: 'sala', label: 'salas', x: 16, w: 162, col: '#22c55e', bg: 'rgba(20, 83, 45, 0.80)' },
-        { id: 'partido', label: 'partido', x: 184, w: 162, col: '#38bdf8', bg: 'rgba(12, 74, 110, 0.80)' },
-        { id: 'torneo', label: 'torneo', x: 352, w: 162, col: '#facc15', bg: 'rgba(113, 63, 18, 0.80)' },
-        { id: 'perfil', label: 'perfil', x: 520, w: 164, col: '#e879f9', bg: 'rgba(88, 28, 135, 0.80)' }
+        { id: 'sala', label: 'salas', x: 16, w: 218, col: '#22c55e', bg: 'rgba(20, 83, 45, 0.82)' },
+        { id: 'torneo', label: 'torneo', x: 241, w: 218, col: '#facc15', bg: 'rgba(113, 63, 18, 0.82)' },
+        { id: 'perfil', label: 'perfil', x: 466, w: 218, col: '#e879f9', bg: 'rgba(88, 28, 135, 0.82)' }
       ];
       for (let i = 0; i < tabs.length; i++) {
         const tb = tabs[i];
@@ -4995,71 +5091,91 @@
 
       // ================== TAB 1: SALAS ==================
       if (state.hubTab === 'sala') {
-        octx.fillStyle = 'rgba(6, 18, 14, 0.66)';
+        octx.fillStyle = 'rgba(6, 18, 14, 0.68)';
         octx.fillRect(16, 80, 324, 274);
         octx.strokeStyle = 'rgba(255,255,255,0.32)';
         octx.strokeRect(16, 80, 324, 274);
 
-        octx.fillStyle = 'rgba(6, 18, 14, 0.66)';
+        octx.fillStyle = 'rgba(6, 18, 14, 0.68)';
         octx.fillRect(348, 80, 336, 274);
         octx.strokeStyle = 'rgba(255,255,255,0.32)';
         octx.strokeRect(348, 80, 336, 274);
 
         if (!state.roomCode) {
-          // Summary badge (clickable shortcut to PARTIDO)
-          octx.fillStyle = 'rgba(15, 23, 42, 0.80)';
-          octx.fillRect(28, 90, 302, 48);
-          octx.strokeStyle = 'rgba(56, 189, 248, 0.65)';
-          octx.strokeRect(28, 90, 302, 48);
-          const reg = getRegionPreset();
-          const tPreset = getTournamentPreset();
-          drawGamePixelText(`${state.p1Count} vs ${state.p2Count} · ${PITCH_PRESETS[state.pitchIdx].label.replace('cancha:', '').trim()} · ${getMatchEndPreset().short}`, 179, 97, 0.50, 'center', '#facc15');
-          drawGamePixelText(tPreset.id === 'off' ? `rondas: ${state.roundsTarget} · editar reglas` : `${reg.cup} · ${tPreset.short}`, 179, 118, 0.45, 'center', '#86efac');
+          if (state.creatingRoomConfig) {
+            // Unfolded Match Creation Options inside SALAS!
+            const multiLbl = state.teamControl === 'closest' ? 'cercano' : state.teamControl;
+            drawGamePixelText('opciones de tu sala', 28, 86, 0.50, 'left', '#86efac');
+            drawGamePixelBtn(state.isPublicRoom ? 'sala: publica' : 'sala: privada', 26, 104, 148, 32, '#facc15');
+            drawGamePixelBtn(`equipos: ${state.p1Count}v${state.p2Count}`, 182, 104, 148, 32, '#22c55e');
+            drawGamePixelBtn(PITCH_PRESETS[state.pitchIdx].label, 26, 144, 148, 32, '#38bdf8');
+            drawGamePixelBtn(state.propScale ? 'escala: prop' : 'escala: ancho', 182, 144, 148, 32, state.propScale ? '#facc15' : null);
+            drawGamePixelBtn(getMatchEndPreset().label, 26, 184, 148, 32, '#fb923c');
+            drawGamePixelBtn(`rondas: ${state.roundsTarget}${state.roundsTarget === 2 ? ' oro' : ''}`, 182, 184, 148, 32, state.roundsTarget === 2 ? '#facc15' : null);
+            drawGamePixelBtn(`ctrl: ${multiLbl}`, 26, 224, 148, 32, '#a78bfa');
+            drawGamePixelBtn(`cam: ${state.camMode}`, 182, 224, 148, 32, '#38bdf8');
+            drawPitchScalePreview(26, 262, 304, 42);
+            drawGamePixelBtn('cancelar', 26, 310, 104, 36, '#f87171', 'rgba(127, 29, 29, 0.72)');
+            drawGamePixelBtn('confirmar crear', 138, 310, 192, 36, '#22c55e', 'rgba(20, 83, 45, 0.88)');
+          } else {
+            const codeEditing = state.editingField === 'code';
+            const codeCursor = codeEditing && blink ? '_' : '';
+            const wsIpEditing = state.editingField === 'wsip';
+            const wsIpCursor = wsIpEditing && blink ? '_' : '';
 
-          const codeEditing = state.editingField === 'code';
-          const codeCursor = codeEditing && blink ? '_' : '';
-          const wsIpEditing = state.editingField === 'wsip';
-          const wsIpCursor = wsIpEditing && blink ? '_' : '';
-
-          drawGamePixelBtn(state.isPublicRoom ? 'sala: publica' : 'sala: privada', 28, 150, 302, 32, '#facc15');
-          drawGamePixelBtn('crear sala', 28, 190, 302, 36, '#22c55e', 'rgba(20, 83, 45, 0.84)');
-          drawGamePixelBtn(
-            `codigo: ${state.joinCodeInput || (codeEditing ? '' : '____')}${codeCursor}`,
-            28, 236, 186, 32,
-            codeEditing ? '#facc15' : '#94a3b8',
-            codeEditing ? 'rgba(113, 63, 18, 0.78)' : null
-          );
-          drawGamePixelBtn('unirse', 222, 236, 108, 32, '#3b82f6', 'rgba(30, 58, 138, 0.84)');
-
-          if (state.netKind === 'ws') {
+            drawGamePixelText('crear o unirse a sala', 28, 88, 0.50, 'left', '#93c5fd');
+            drawGamePixelBtn('crear sala', 28, 112, 302, 42, '#22c55e', 'rgba(20, 83, 45, 0.86)');
             drawGamePixelBtn(
-              `ip local: ${state.customWsHost || (location.host || 'auto')}${wsIpCursor}`,
-              28, 278, 302, 30,
-              wsIpEditing ? '#facc15' : '#38bdf8',
-              wsIpEditing ? 'rgba(113, 63, 18, 0.78)' : null
+              `codigo: ${state.joinCodeInput || (codeEditing ? '' : '____')}${codeCursor}`,
+              28, 170, 186, 34,
+              codeEditing ? '#facc15' : '#94a3b8',
+              codeEditing ? 'rgba(113, 63, 18, 0.78)' : null
             );
-          } else if (state.netKind === 'bt') {
-            drawGamePixelBtn('bluetooth', 28, 278, 162, 30, '#c084fc', 'rgba(88, 28, 135, 0.72)');
-            drawGamePixelBtn(
-              `ip: ${state.customWsHost || 'hotspot'}${wsIpCursor}`,
-              196, 278, 134, 30,
-              wsIpEditing ? '#facc15' : '#38bdf8',
-              wsIpEditing ? 'rgba(113, 63, 18, 0.78)' : null
-            );
+            drawGamePixelBtn('unirse', 222, 170, 108, 34, '#3b82f6', 'rgba(30, 58, 138, 0.84)');
+            drawGamePixelBtn(`mi camara: ${state.camMode}`, 28, 218, 302, 32, '#38bdf8');
+
+            if (state.netKind === 'ws') {
+              drawGamePixelBtn(
+                `ip local: ${state.customWsHost || (location.host || 'auto')}${wsIpCursor}`,
+                28, 262, 302, 32,
+                wsIpEditing ? '#facc15' : '#38bdf8',
+                wsIpEditing ? 'rgba(113, 63, 18, 0.78)' : null
+              );
+            } else if (state.netKind === 'bt') {
+              drawGamePixelBtn('bluetooth', 28, 262, 162, 32, '#c084fc', 'rgba(88, 28, 135, 0.72)');
+              drawGamePixelBtn(
+                `ip: ${state.customWsHost || 'hotspot'}${wsIpCursor}`,
+                196, 262, 134, 32,
+                wsIpEditing ? '#facc15' : '#38bdf8',
+                wsIpEditing ? 'rgba(113, 63, 18, 0.78)' : null
+              );
+            }
+            drawGamePixelText('toca crear sala para elegir cancha y rondas', 179, 316, 0.42, 'center', '#cbd5e1');
           }
 
-          drawGamePixelText('salas publicas', 360, 91, 0.56, 'left', '#93c5fd');
-          drawGamePixelBtn('actualizar', 568, 86, 108, 22, '#38bdf8', 'rgba(12, 74, 110, 0.72)');
-          if (!state.publicRooms.length) {
-            drawGamePixelText('sin salas activas', 516, 194, 0.60, 'center', '#cbd5e1');
-            drawGamePixelText('crea una o cambia de red arriba', 516, 220, 0.44, 'center', '#94a3b8');
+          drawGamePixelText('salas publicas', 360, 89, 0.54, 'left', '#93c5fd');
+          drawGamePixelBtn('actualizar', 568, 85, 108, 22, '#38bdf8', 'rgba(12, 74, 110, 0.72)');
+
+          // Interactive Filter Bar
+          const fTypeLbl = state.filterType === 'all' ? 'tipo: todos' : (state.filterType === 'match' ? 'tipo: partido' : 'tipo: torneo');
+          const fTeamsLbl = state.filterTeams === 0 ? 'jug: todos' : `jug: ${state.filterTeams}v${state.filterTeams}`;
+          const fRoundsLbl = state.filterRounds === 0 ? 'ron: todas' : `ron: ${state.filterRounds}r`;
+          drawGamePixelBtn(fTypeLbl, 356, 112, 112, 24, state.filterType !== 'all' ? '#facc15' : 'rgba(255,255,255,0.35)');
+          drawGamePixelBtn(fTeamsLbl, 472, 112, 100, 24, state.filterTeams > 0 ? '#22c55e' : 'rgba(255,255,255,0.35)');
+          drawGamePixelBtn(fRoundsLbl, 576, 112, 100, 24, state.filterRounds > 0 ? '#38bdf8' : 'rgba(255,255,255,0.35)');
+
+          const filteredRooms = getFilteredPublicRooms();
+          const hasFilters = state.filterType !== 'all' || state.filterTeams > 0 || state.filterRounds > 0;
+          if (!filteredRooms.length) {
+            drawGamePixelText(hasFilters ? 'sin salas con esos filtros' : 'sin salas activas', 516, 206, 0.56, 'center', '#cbd5e1');
+            drawGamePixelText(hasFilters ? 'toca un filtro para cambiar' : 'crea una o cambia de red arriba', 516, 232, 0.43, 'center', '#94a3b8');
           } else {
-            for (let i = 0; i < Math.min(5, state.publicRooms.length); i++) {
-              const r = state.publicRooms[i];
-              const ry = 114 + i * 44;
+            for (let i = 0; i < Math.min(4, filteredRooms.length); i++) {
+              const r = filteredRooms[i];
+              const ry = 142 + i * 44;
               const maxP = r.maxPlayers || 2;
               const isFull = r.players >= maxP;
-              octx.fillStyle = 'rgba(10, 28, 22, 0.82)';
+              octx.fillStyle = 'rgba(10, 28, 22, 0.84)';
               octx.fillRect(356, ry, 240, 38);
               octx.strokeStyle = isFull ? 'rgba(248,113,113,0.55)' : 'rgba(56,189,248,0.65)';
               octx.strokeRect(356, ry, 240, 38);
@@ -5068,45 +5184,67 @@
               drawGamePixelBtn(isFull ? 'llena' : 'entrar', 600, ry, 76, 38, isFull ? '#f87171' : '#22c55e', isFull ? null : 'rgba(20, 83, 45, 0.78)');
             }
           }
+          if (hasFilters) {
+            drawGamePixelBtn('limpiar filtros', 440, 322, 152, 22, '#f87171', 'rgba(127, 29, 29, 0.55)');
+          }
         } else {
           // Room Waiting View
-          const maxP = state.p1Count + state.p2Count;
-          const totalHumans = Math.max(state.roomPlayers.length, state.peerConnected ? 2 : 1);
-          const bluePlayers = state.roomPlayers.filter((p) => p.team === 0);
-          const redPlayers = state.roomPlayers.filter((p) => p.team === 1);
+          if (state.roomSettingsOpen) {
+            const guestLocked = state.role === 'guest';
+            const rBorder = guestLocked ? 'rgba(148,163,184,0.35)' : null;
+            const rBg = guestLocked ? 'rgba(15,23,42,0.5)' : null;
+            const multiLbl = state.teamControl === 'closest' ? 'cercano' : state.teamControl;
+            drawGamePixelText(guestLocked ? 'reglas de sala (anfitrion)' : `ajustes sala ${state.roomCode}`, 28, 86, 0.50, 'left', '#facc15');
+            drawGamePixelBtn(`equipos: ${state.p1Count}v${state.p2Count}`, 26, 104, 148, 32, guestLocked ? rBorder : '#22c55e', rBg);
+            drawGamePixelBtn(PITCH_PRESETS[state.pitchIdx].label, 182, 104, 148, 32, guestLocked ? rBorder : '#38bdf8', rBg);
+            drawGamePixelBtn(state.propScale ? 'escala: prop' : 'escala: ancho', 26, 144, 148, 32, state.propScale ? '#facc15' : rBorder, rBg);
+            drawGamePixelBtn(getMatchEndPreset().label, 182, 144, 148, 32, guestLocked ? rBorder : '#fb923c', rBg);
+            drawGamePixelBtn(`rondas: ${state.roundsTarget}${state.roundsTarget === 2 ? ' oro' : ''}`, 26, 184, 148, 32, state.roundsTarget === 2 ? '#facc15' : rBorder, rBg);
+            drawGamePixelBtn(`ctrl: ${multiLbl}`, 182, 184, 148, 32, guestLocked ? rBorder : '#a78bfa', rBg);
+            drawGamePixelBtn(`mi camara: ${state.camMode}`, 26, 224, 304, 32, '#38bdf8');
+            drawPitchScalePreview(26, 262, 304, 42);
+            drawGamePixelBtn('volver a equipos', 26, 310, 304, 36, '#22c55e', 'rgba(20, 83, 45, 0.84)');
+          } else {
+            const maxP = state.p1Count + state.p2Count;
+            const totalHumans = Math.max(state.roomPlayers.length, state.peerConnected ? 2 : 1);
+            const bluePlayers = state.roomPlayers.filter((p) => p.team === 0);
+            const redPlayers = state.roomPlayers.filter((p) => p.team === 1);
 
-          drawGamePixelText(`sala: ${state.roomCode}`, 178, 90, 0.80, 'center', '#facc15');
-          // Team Azul card
-          octx.fillStyle = 'rgba(15, 38, 74, 0.75)';
-          octx.fillRect(28, 126, 146, 166);
-          octx.strokeStyle = '#38bdf8';
-          octx.strokeRect(28, 126, 146, 166);
-          drawGamePixelText('equipo azul', 101, 134, 0.50, 'center', '#38bdf8');
-          for (let i = 0; i < state.p1Count; i++) {
-            const p = bluePlayers[i];
-            const py = 160 + i * 24;
-            drawGamePixelText(p ? p.name.slice(0, 10) : 'bot ia', 101, py, 0.46, 'center', p ? '#ffffff' : '#94a3b8');
+            drawGamePixelText(`sala: ${state.roomCode}`, 178, 90, 0.80, 'center', '#facc15');
+            // Team Azul card
+            octx.fillStyle = 'rgba(15, 38, 74, 0.75)';
+            octx.fillRect(28, 126, 146, 166);
+            octx.strokeStyle = '#38bdf8';
+            octx.strokeRect(28, 126, 146, 166);
+            drawGamePixelText('equipo azul', 101, 134, 0.50, 'center', '#38bdf8');
+            for (let i = 0; i < state.p1Count; i++) {
+              const p = bluePlayers[i];
+              const py = 160 + i * 24;
+              drawGamePixelText(p ? (p.isHost ? `★ ${p.name.slice(0, 9)}` : p.name.slice(0, 10)) : 'bot ia', 101, py, 0.46, 'center', p ? '#ffffff' : '#94a3b8');
+            }
+
+            // Team Rojo card
+            octx.fillStyle = 'rgba(74, 15, 25, 0.75)';
+            octx.fillRect(184, 126, 146, 166);
+            octx.strokeStyle = '#f87171';
+            octx.strokeRect(184, 126, 146, 166);
+            drawGamePixelText('equipo rojo', 257, 134, 0.50, 'center', '#f87171');
+            for (let i = 0; i < state.p2Count; i++) {
+              const p = redPlayers[i];
+              const py = 160 + i * 24;
+              drawGamePixelText(p ? p.name.slice(0, 10) : 'bot ia', 257, py, 0.46, 'center', p ? '#ffffff' : '#94a3b8');
+            }
+
+            drawGamePixelBtn(
+              state.role === 'guest' ? 'cambiar equipo' : 'ajustes de partida',
+              28, 304, 302, 36,
+              '#facc15'
+            );
           }
-
-          // Team Rojo card
-          octx.fillStyle = 'rgba(74, 15, 25, 0.75)';
-          octx.fillRect(184, 126, 146, 166);
-          octx.strokeStyle = '#f87171';
-          octx.strokeRect(184, 126, 146, 166);
-          drawGamePixelText('equipo rojo', 257, 134, 0.50, 'center', '#f87171');
-          for (let i = 0; i < state.p2Count; i++) {
-            const p = redPlayers[i];
-            const py = 160 + i * 24;
-            drawGamePixelText(p ? p.name.slice(0, 10) : 'bot ia', 257, py, 0.46, 'center', p ? '#ffffff' : '#94a3b8');
-          }
-
-          drawGamePixelBtn(
-            state.role === 'guest' ? 'cambiar equipo' : 'anfitrion en azul',
-            28, 304, 302, 36,
-            state.role === 'guest' ? '#facc15' : 'rgba(148,163,184,0.4)'
-          );
 
           // Right panel: Waiting banner, Summary, Copy Link, Play, Delete/Exit
+          const maxP = state.p1Count + state.p2Count;
+          const totalHumans = Math.max(state.roomPlayers.length, state.peerConnected ? 2 : 1);
           const canStartEarly = state.allowBots && totalHumans >= 2 && totalHumans < maxP;
           const allReady = totalHumans >= maxP;
           octx.fillStyle = (allReady || canStartEarly) ? 'rgba(20, 83, 45, 0.72)' : 'rgba(66, 32, 6, 0.72)';
@@ -5132,13 +5270,13 @@
           }
           drawGamePixelText(waitTxt, 517, 100, 0.50, 'center', waitCol);
 
-          octx.fillStyle = 'rgba(15, 23, 42, 0.65)';
+          octx.fillStyle = 'rgba(15, 23, 42, 0.72)';
           octx.fillRect(364, 130, 306, 38);
-          octx.strokeStyle = 'rgba(255,255,255,0.25)';
+          octx.strokeStyle = 'rgba(56,189,248,0.45)';
           octx.strokeRect(364, 130, 306, 38);
           const tPreset = getTournamentPreset();
           drawGamePixelText(`${state.p1Count} vs ${state.p2Count} · ${PITCH_PRESETS[state.pitchIdx].label.replace('cancha:', '').trim()} · ${getMatchEndPreset().short}`, 517, 136, 0.46, 'center', '#ffffff');
-          drawGamePixelText(tPreset.id === 'off' ? `rondas: ${state.roundsTarget}` : `${getRegionPreset().cup} · ${tPreset.short}`, 517, 152, 0.44, 'center', '#facc15');
+          drawGamePixelText(tPreset.id === 'off' ? `rondas: ${state.roundsTarget} · ${state.camMode}` : `${getRegionPreset().cup} · ${tPreset.short}`, 517, 152, 0.44, 'center', '#facc15');
 
           drawGamePixelBtn('copiar enlace', 364, 176, 306, 32, '#38bdf8');
           if (state.role === 'host') {
@@ -5164,32 +5302,7 @@
         }
       }
 
-      // ================== TAB 2: PARTIDO ==================
-      else if (state.hubTab === 'partido') {
-        octx.fillStyle = 'rgba(6, 18, 14, 0.68)';
-        octx.fillRect(16, 80, 668, 274);
-        octx.strokeStyle = 'rgba(56, 189, 248, 0.42)';
-        octx.strokeRect(16, 80, 668, 274);
-
-        const guestLocked = Boolean(state.roomCode && state.role === 'guest');
-        const rBorder = guestLocked ? 'rgba(148,163,184,0.35)' : null;
-        const rBg = guestLocked ? 'rgba(15,23,42,0.5)' : null;
-        const multiLbl = state.teamControl === 'closest' ? 'cercano' : state.teamControl;
-
-        drawGamePixelText(guestLocked ? 'reglas (anfitrion)' : 'configuracion de cancha', 28, 88, 0.50, 'left', guestLocked ? '#94a3b8' : '#86efac');
-        drawGamePixelBtn(`equipos: ${state.p1Count} vs ${state.p2Count}`, 26, 108, 308, 36, guestLocked ? rBorder : '#22c55e', rBg);
-        drawGamePixelBtn(PITCH_PRESETS[state.pitchIdx].label, 26, 158, 308, 36, guestLocked ? rBorder : '#38bdf8', rBg);
-        drawGamePixelBtn(`escala: ${state.propScale ? 'proporcional' : 'solo ancho'}`, 26, 208, 308, 36, state.propScale ? '#facc15' : rBorder, rBg);
-        drawGamePixelBtn(getMatchEndPreset().label, 26, 258, 308, 36, getMatchEndPreset().id !== 't90' ? '#fb923c' : rBorder, rBg);
-
-        drawGamePixelText('rondas y camara', 368, 88, 0.50, 'left', '#93c5fd');
-        drawGamePixelBtn(`rondas: ${state.roundsTarget}${state.roundsTarget === 2 ? ' (desempate oro)' : ''}`, 366, 108, 308, 36, state.roundsTarget === 2 ? '#facc15' : rBorder, rBg);
-        drawGamePixelBtn(`control: ${multiLbl}`, 366, 158, 308, 36, guestLocked ? rBorder : '#a78bfa', rBg);
-        drawGamePixelBtn(`mi camara: ${state.camMode}`, 366, 208, 308, 36, '#38bdf8');
-        drawPitchScalePreview(366, 256, 308, 86);
-      }
-
-      // ================== TAB 3: TORNEO ==================
+      // ================== TAB 2: TORNEO ==================
       else if (state.hubTab === 'torneo') {
         const reg = getRegionPreset();
         const tPreset = getTournamentPreset();
@@ -5885,7 +5998,7 @@
         octx.textBaseline = 'middle';
         octx.fillStyle = '#86efac';
         octx.font = '800 10px system-ui, sans-serif';
-        octx.fillText('🏆 TORNEO ONLINE · COPA DEL MUNDO', lwBadge / 2, bY + 11);
+        octx.fillText(`🏆 TORNEO ONLINE · ${(t.cupName || 'COPA MUNDIAL')}`, lwBadge / 2, bY + 11);
         octx.fillStyle = '#facc15';
         octx.font = '900 17px system-ui, sans-serif';
         octx.fillText(t.phaseTitle, lwBadge / 2, bY + 34);
