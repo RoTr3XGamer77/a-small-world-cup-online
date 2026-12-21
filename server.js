@@ -33,7 +33,7 @@ function encodeWsFrame(str) {
   let header;
   if (len < 126) {
     header = Buffer.alloc(2);
-    header[0] = 0x81; // FIN + text frame
+    header[0] = 0x81;
     header[1] = len;
   } else if (len < 65536) {
     header = Buffer.alloc(4);
@@ -68,10 +68,111 @@ function sendPong(socket, data) {
   } catch (_) {}
 }
 
-// --- Rooms state (with 30-minute auto-expiration) ---
+// --- Multi-player Rooms state (1v1 up to 5v5, 30-minute auto-expiration) ---
 const ROOM_TTL_MS = 30 * 60 * 1000;
-const rooms = new Map(); // code -> { code, host, guest, hostName, isPublic, cfgLabel, createdAt, expiresAt }
+const rooms = new Map(); // code -> { code, host, guests: Map<peerId, socket>, players: Map<peerId, info>, hostName, isPublic, cfg, cfgLabel, inMatch, createdAt, expiresAt }
 const allClients = new Set();
+
+function formatCfgLabel(cfg) {
+  const p1 = (cfg && cfg.p1) || 1;
+  const p2 = (cfg && cfg.p2) || 1;
+  const pitchWord = cfg && cfg.pi === 2 ? 'epica' : (cfg && cfg.pi === 1 ? 'larga' : 'normal');
+  const rd = (cfg && cfg.rd) || 1;
+  const extras = [];
+  if (rd > 1) extras.push(`${rd}r`);
+  if (cfg && cfg.ep) extras.push('prop');
+  if (cfg && cfg.ab === false) extras.push('sin-bots');
+  return `${p1}v${p2} ${pitchWord}${extras.length ? ' ' + extras.join(' ') : ''}`;
+}
+
+function getPlayersRoster(room) {
+  const out = [];
+  for (const p of room.players.values()) {
+    out.push({
+      id: p.id,
+      name: p.name,
+      team: p.team,
+      slot: p.slot,
+      look: p.look || null,
+      isHost: !!p.isHost
+    });
+  }
+  return out;
+}
+
+function getMaxPlayers(room) {
+  const p1 = (room.cfg && room.cfg.p1) || 1;
+  const p2 = (room.cfg && room.cfg.p2) || 1;
+  return p1 + p2;
+}
+
+function assignNextSlot(room, preferredTeam) {
+  const p1 = (room.cfg && room.cfg.p1) || 1;
+  const p2 = (room.cfg && room.cfg.p2) || 1;
+  const used = new Set();
+  let t0Count = 0;
+  let t1Count = 0;
+  for (const p of room.players.values()) {
+    used.add(`${p.team}_${p.slot}`);
+    if (p.team === 0) t0Count++;
+    else t1Count++;
+  }
+  const findOpenOn = (team, maxCount) => {
+    for (let s = 0; s < maxCount; s++) {
+      if (!used.has(`${team}_${s}`)) return { team, slot: s };
+    }
+    return null;
+  };
+  if (preferredTeam === 0 || preferredTeam === 1) {
+    return findOpenOn(preferredTeam, preferredTeam === 0 ? p1 : p2);
+  }
+  // Balance teams automatically, giving Team 1 slot #0 to the first joining guest
+  if (t1Count <= t0Count) {
+    return findOpenOn(1, p2) || findOpenOn(0, p1);
+  }
+  return findOpenOn(0, p1) || findOpenOn(1, p2);
+}
+
+function reconcileSlotsForCfg(room) {
+  const p1 = (room.cfg && room.cfg.p1) || 1;
+  const p2 = (room.cfg && room.cfg.p2) || 1;
+  for (const p of room.players.values()) {
+    if (p.isHost) {
+      p.team = 0;
+      p.slot = 0;
+      continue;
+    }
+    const maxForTeam = p.team === 0 ? p1 : p2;
+    if (p.slot >= maxForTeam) {
+      const prevKey = `${p.team}_${p.slot}`;
+      p.slot = -1;
+      const next = assignNextSlot(room);
+      if (next) {
+        p.team = next.team;
+        p.slot = next.slot;
+      } else {
+        p.team = 1;
+        p.slot = Math.max(0, p2 - 1);
+      }
+      if (prevKey !== `${p.team}_${p.slot}`) {
+        const sock = room.guests.get(p.id);
+        if (sock) sendWs(sock, { type: 'slot_assigned', myTeam: p.team, mySlot: p.slot });
+      }
+    }
+  }
+}
+
+function broadcastToRoom(room, obj, excludeSocket) {
+  const frame = encodeWsFrame(JSON.stringify(obj));
+  if (room.host && room.host !== excludeSocket && !room.host.destroyed && room.host.writable) {
+    try { room.host.write(frame); } catch (_) {}
+  }
+  for (const g of room.guests.values()) {
+    if (g && g !== excludeSocket && !g.destroyed && g.writable) {
+      try { g.write(frame); } catch (_) {}
+    }
+  }
+}
 
 function getPublicRoomsList() {
   const now = Date.now();
@@ -81,15 +182,20 @@ function getPublicRoomsList() {
       rooms.delete(code);
       continue;
     }
-    if (r.guest && (r.guest.destroyed || !r.guest.writable)) {
-      r.guest = null;
+    for (const [gid, gs] of r.guests.entries()) {
+      if (!gs || gs.destroyed || !gs.writable) {
+        r.guests.delete(gid);
+        r.players.delete(gid);
+      }
     }
     if (r.isPublic && !r.inMatch) {
       list.push({
         code,
         hostName: r.hostName || 'Host',
-        cfgLabel: r.cfgLabel || '1v1',
-        players: r.guest ? 2 : 1,
+        cfgLabel: formatCfgLabel(r.cfg),
+        cfg: r.cfg,
+        players: r.players.size,
+        maxPlayers: getMaxPlayers(r),
         minsLeft: Math.max(1, Math.ceil((r.expiresAt - now) / 60000))
       });
     }
@@ -99,9 +205,10 @@ function getPublicRoomsList() {
 
 function broadcastRoomsList() {
   const list = getPublicRoomsList();
+  const frame = encodeWsFrame(JSON.stringify({ type: 'rooms_list', rooms: list }));
   for (const s of allClients) {
     if (!s.destroyed && s.writable && !s._inMatch) {
-      sendWs(s, { type: 'rooms_list', rooms: list });
+      try { s.write(frame); } catch (_) {}
     }
   }
 }
@@ -111,8 +218,11 @@ setInterval(() => {
   let changed = false;
   for (const [code, room] of rooms.entries()) {
     if (now >= room.expiresAt) {
-      if (room.host) { sendWs(room.host, { type: 'room_expired', code }); room.host._roomCode = null; room.host._role = null; }
-      if (room.guest) { sendWs(room.guest, { type: 'room_expired', code }); room.guest._roomCode = null; room.guest._role = null; }
+      broadcastToRoom(room, { type: 'room_expired', code });
+      if (room.host) { room.host._roomCode = null; room.host._role = null; room.host._peerId = null; }
+      for (const g of room.guests.values()) {
+        g._roomCode = null; g._role = null; g._peerId = null;
+      }
       rooms.delete(code);
       changed = true;
     }
@@ -133,53 +243,94 @@ function cleanupClient(socket) {
   const code = socket._roomCode;
   if (!code) return;
   const room = rooms.get(code);
-  if (!room) return;
+  if (!room) {
+    socket._roomCode = null;
+    socket._role = null;
+    socket._peerId = null;
+    return;
+  }
 
   if (room.host === socket) {
-    if (room.guest && !room.guest.destroyed && room.guest.writable && !room.inMatch) {
-      // Promote remaining player to Host so room stays alive until last player leaves
-      const newHost = room.guest;
-      room.host = newHost;
-      room.guest = null;
-      newHost._role = 'host';
-      room.hostName = newHost._playerName || 'Host';
-      sendWs(newHost, { type: 'promoted_host', code, hostName: room.hostName });
+    const remainingGuests = Array.from(room.guests.entries()).filter(([, g]) => g && !g.destroyed && g.writable);
+    if (remainingGuests.length > 0 && !room.inMatch) {
+      // Promote first remaining guest to Host so lobby stays alive until last player leaves
+      const [newHostId, newHostSock] = remainingGuests[0];
+      room.guests.delete(newHostId);
+      room.players.delete('host');
+      const promotedInfo = room.players.get(newHostId);
+      room.players.delete(newHostId);
+      const newHostName = (promotedInfo && promotedInfo.name) || newHostSock._playerName || 'Host';
+      room.host = newHostSock;
+      room.hostName = newHostName;
+      newHostSock._role = 'host';
+      newHostSock._peerId = 'host';
+      room.players.set('host', {
+        id: 'host',
+        name: newHostName,
+        team: 0,
+        slot: 0,
+        look: (promotedInfo && promotedInfo.look) || null,
+        isHost: true
+      });
+      sendWs(newHostSock, { type: 'promoted_host', code, hostName: newHostName, cfg: room.cfg, players: getPlayersRoster(room) });
+      broadcastToRoom(room, { type: 'room_players', players: getPlayersRoster(room), cfg: room.cfg }, newHostSock);
       broadcastRoomsList();
     } else {
-      if (room.guest) {
-        sendWs(room.guest, { type: 'peer_left', role: 'host' });
-        room.guest._roomCode = null;
-        room.guest._role = null;
+      for (const [, g] of remainingGuests) {
+        sendWs(g, { type: 'peer_left', role: 'host', name: room.hostName || 'Anfitrión', inMatch: !!room.inMatch });
+        g._roomCode = null;
+        g._role = null;
+        g._peerId = null;
       }
       rooms.delete(code);
       broadcastRoomsList();
     }
-  } else if (room.guest === socket) {
-    room.guest = null;
-    if (room.host && !room.host.destroyed) {
-      sendWs(room.host, { type: 'peer_left', role: 'guest' });
-    } else {
+  } else if (socket._peerId && room.guests.has(socket._peerId)) {
+    const peerId = socket._peerId;
+    const pInfo = room.players.get(peerId);
+    room.guests.delete(peerId);
+    room.players.delete(peerId);
+    const roster = getPlayersRoster(room);
+    broadcastToRoom(room, {
+      type: 'peer_left',
+      role: 'guest',
+      peerId,
+      team: pInfo ? pInfo.team : 1,
+      slot: pInfo ? pInfo.slot : 0,
+      name: (pInfo && pInfo.name) || socket._playerName || 'Jugador',
+      inMatch: !!room.inMatch,
+      players: roster
+    });
+    broadcastToRoom(room, { type: 'room_players', players: roster, cfg: room.cfg });
+    if (!room.host || room.host.destroyed) {
       rooms.delete(code);
     }
     broadcastRoomsList();
   }
   socket._roomCode = null;
   socket._role = null;
+  socket._peerId = null;
+  socket._inMatch = false;
 }
 
 function handleMessage(socket, rawText) {
-  // Fast-path relay for high-frequency state & impulse frames (zero JSON parse/stringify)
+  // Fast-path relay for high-frequency state (host -> all guests) & impulse (guest -> host)
   if (rawText.charCodeAt(0) === 123 && socket._roomCode) {
     if (rawText.startsWith('{"type":"state"')) {
       const room = rooms.get(socket._roomCode);
-      if (room && room.host === socket && room.guest && !room.guest.destroyed && room.guest.writable) {
-        try { room.guest.write(encodeWsFrame(rawText)); } catch (_) {}
+      if (room && room.host === socket && room.guests.size > 0) {
+        const frame = encodeWsFrame(rawText);
+        for (const g of room.guests.values()) {
+          if (g && !g.destroyed && g.writable) {
+            try { g.write(frame); } catch (_) {}
+          }
+        }
       }
       return;
     }
     if (rawText.startsWith('{"type":"impulse"')) {
       const room = rooms.get(socket._roomCode);
-      if (room && room.guest === socket && room.host && !room.host.destroyed && room.host.writable) {
+      if (room && socket._role === 'guest' && room.host && !room.host.destroyed && room.host.writable) {
         try { room.host.write(encodeWsFrame(rawText)); } catch (_) {}
       }
       return;
@@ -198,19 +349,55 @@ function handleMessage(socket, rawText) {
       cleanupClient(socket);
       const code = generateRoomCode();
       const now = Date.now();
-      rooms.set(code, {
+      const hostName = String(msg.hostName || 'Host').slice(0, 12);
+      const cfg = msg.cfg && typeof msg.cfg === 'object' ? {
+        p1: Math.max(1, Math.min(5, Number(msg.cfg.p1) || 1)),
+        p2: Math.max(1, Math.min(5, Number(msg.cfg.p2) || 1)),
+        pi: Number(msg.cfg.pi) || 0,
+        rd: Number(msg.cfg.rd) || 1,
+        tc: msg.cfg.tc || 'closest',
+        ep: Boolean(msg.cfg.ep),
+        ab: msg.cfg.ab !== false
+      } : { p1: 1, p2: 1, pi: 0, rd: 1, tc: 'closest', ep: false, ab: true };
+
+      const room = {
         code,
         host: socket,
-        guest: null,
-        hostName: String(msg.hostName || 'Host').slice(0, 12),
+        guests: new Map(),
+        players: new Map(),
+        hostName,
         isPublic: msg.isPublic !== false,
-        cfgLabel: String(msg.cfgLabel || '1v1').slice(0, 20),
+        cfg,
+        cfgLabel: formatCfgLabel(cfg),
+        inMatch: false,
         createdAt: now,
         expiresAt: now + ROOM_TTL_MS
+      };
+      room.players.set('host', {
+        id: 'host',
+        name: hostName,
+        team: 0,
+        slot: 0,
+        look: msg.look || null,
+        isHost: true
       });
+      rooms.set(code, room);
       socket._roomCode = code;
       socket._role = 'host';
-      sendWs(socket, { type: 'room_created', code, role: 'host', lanUrl: `http://${getLocalIP()}:${PORT}` });
+      socket._peerId = 'host';
+      socket._playerName = hostName;
+      socket._inMatch = false;
+      sendWs(socket, {
+        type: 'room_created',
+        code,
+        role: 'host',
+        peerId: 'host',
+        myTeam: 0,
+        mySlot: 0,
+        cfg,
+        players: getPlayersRoster(room),
+        lanUrl: `http://${getLocalIP()}:${PORT}`
+      });
       broadcastRoomsList();
       break;
     }
@@ -224,25 +411,8 @@ function handleMessage(socket, rawText) {
       const code = String(msg.code || socket._roomCode || '').trim().toUpperCase();
       const room = rooms.get(code);
       if (room && room.host === socket) {
-        if (room.guest && !room.guest.destroyed && room.guest.writable && !room.inMatch) {
-          const newHost = room.guest;
-          room.host = newHost;
-          room.guest = null;
-          newHost._role = 'host';
-          room.hostName = newHost._playerName || 'Host';
-          sendWs(newHost, { type: 'promoted_host', code, hostName: room.hostName });
-        } else {
-          if (room.guest) {
-            sendWs(room.guest, { type: 'peer_left', role: 'host' });
-            room.guest._roomCode = null;
-            room.guest._role = null;
-          }
-          rooms.delete(code);
-        }
-        socket._roomCode = null;
-        socket._role = null;
+        cleanupClient(socket);
         sendWs(socket, { type: 'left_room' });
-        broadcastRoomsList();
       }
       break;
     }
@@ -258,18 +428,63 @@ function handleMessage(socket, rawText) {
         sendWs(socket, { type: 'error', message: `La partida de "${code}" ya comenzó.` });
         return;
       }
-      if (room.guest && room.guest !== socket) {
-        sendWs(socket, { type: 'error', message: `La sala "${code}" ya está llena (2/2).` });
+      const maxP = getMaxPlayers(room);
+      const assigned = assignNextSlot(room);
+      if (!assigned || room.players.size >= maxP) {
+        sendWs(socket, { type: 'error', message: `La sala "${code}" ya está llena (${room.players.size}/${maxP}).` });
         return;
       }
       cleanupClient(socket);
-      room.guest = socket;
+      const peerId = 'g_' + crypto.randomBytes(4).toString('hex');
+      const playerName = String(msg.playerName || 'Jugador').slice(0, 12);
+      const playerInfo = {
+        id: peerId,
+        name: playerName,
+        team: assigned.team,
+        slot: assigned.slot,
+        look: msg.look || null,
+        isHost: false
+      };
+      room.guests.set(peerId, socket);
+      room.players.set(peerId, playerInfo);
       socket._roomCode = code;
       socket._role = 'guest';
-      socket._playerName = String(msg.playerName || 'Jugador').slice(0, 12);
-      sendWs(socket, { type: 'room_joined', code, role: 'guest' });
-      sendWs(room.host, { type: 'peer_joined', code });
+      socket._peerId = peerId;
+      socket._playerName = playerName;
+      socket._inMatch = false;
+
+      const roster = getPlayersRoster(room);
+      sendWs(socket, {
+        type: 'room_joined',
+        code,
+        role: 'guest',
+        peerId,
+        myTeam: assigned.team,
+        mySlot: assigned.slot,
+        cfg: room.cfg,
+        players: roster
+      });
+      broadcastToRoom(room, { type: 'peer_joined', code, peerId, player: playerInfo, players: roster, cfg: room.cfg }, socket);
+      broadcastToRoom(room, { type: 'room_players', players: roster, cfg: room.cfg });
       broadcastRoomsList();
+      break;
+    }
+
+    case 'swap_team': {
+      const room = rooms.get(socket._roomCode);
+      if (!room || room.inMatch || socket._role !== 'guest') break;
+      const pInfo = room.players.get(socket._peerId);
+      if (!pInfo) break;
+      const desiredTeam = pInfo.team === 0 ? 1 : 0;
+      const open = assignNextSlot(room, desiredTeam);
+      if (!open) {
+        sendWs(socket, { type: 'error', message: 'El otro equipo ya está completo.' });
+        break;
+      }
+      pInfo.team = open.team;
+      pInfo.slot = open.slot;
+      sendWs(socket, { type: 'slot_assigned', myTeam: pInfo.team, mySlot: pInfo.slot });
+      broadcastToRoom(room, { type: 'room_players', players: getPlayersRoster(room), cfg: room.cfg });
       break;
     }
 
@@ -277,9 +492,10 @@ function handleMessage(socket, rawText) {
       const room = rooms.get(socket._roomCode);
       if (room && room.host === socket) {
         room.inMatch = true;
-        if (room.guest && !room.guest.destroyed && room.guest.writable) {
-          sendWs(room.guest, { type: 'start_match', cfg: msg.cfg || null });
-        }
+        socket._inMatch = true;
+        for (const g of room.guests.values()) g._inMatch = true;
+        const roster = getPlayersRoster(room);
+        broadcastToRoom(room, { type: 'start_match', cfg: msg.cfg || room.cfg, players: roster }, socket);
         broadcastRoomsList();
       }
       break;
@@ -288,9 +504,11 @@ function handleMessage(socket, rawText) {
     case 'end_match': {
       const code = socket._roomCode;
       const room = code && rooms.get(code);
-      if (room) {
-        if (room.host) { room.host._roomCode = null; room.host._role = null; }
-        if (room.guest) { room.guest._roomCode = null; room.guest._role = null; }
+      if (room && room.host === socket) {
+        if (room.host) { room.host._roomCode = null; room.host._role = null; room.host._peerId = null; room.host._inMatch = false; }
+        for (const g of room.guests.values()) {
+          g._roomCode = null; g._role = null; g._peerId = null; g._inMatch = false;
+        }
         rooms.delete(code);
         broadcastRoomsList();
       }
@@ -305,38 +523,69 @@ function handleMessage(socket, rawText) {
 
     case 'state': {
       const room = rooms.get(socket._roomCode);
-      if (room && room.host === socket && room.guest) {
-        sendWs(room.guest, msg);
+      if (room && room.host === socket) {
+        broadcastToRoom(room, msg, socket);
       }
       break;
     }
 
     case 'impulse': {
       const room = rooms.get(socket._roomCode);
-      if (room && room.guest === socket && room.host) {
+      if (room && socket._role === 'guest' && room.host) {
         sendWs(room.host, msg);
       }
       break;
     }
 
-    case 'look':
     case 'round_toast':
     case 'match_over': {
       const room = rooms.get(socket._roomCode);
+      if (room && room.host === socket) {
+        broadcastToRoom(room, msg, socket);
+      }
+      break;
+    }
+
+    case 'look': {
+      const room = rooms.get(socket._roomCode);
       if (!room) break;
-      const target = room.host === socket ? room.guest : room.host;
-      if (target) sendWs(target, msg);
+      const pInfo = room.players.get(socket._peerId);
+      if (pInfo) {
+        pInfo.look = msg.look;
+        if (msg.look && msg.look.name) {
+          pInfo.name = String(msg.look.name).slice(0, 12);
+          if (pInfo.isHost) room.hostName = pInfo.name;
+          socket._playerName = pInfo.name;
+        }
+      }
+      broadcastToRoom(room, {
+        type: 'look',
+        peerId: socket._peerId,
+        team: pInfo ? pInfo.team : 0,
+        slot: pInfo ? pInfo.slot : 0,
+        look: msg.look
+      }, socket);
+      broadcastToRoom(room, { type: 'room_players', players: getPlayersRoster(room), cfg: room.cfg });
       break;
     }
 
     case 'sync_rules': {
       const room = rooms.get(socket._roomCode);
       if (room && room.host === socket && msg.cfg) {
-        const pitchWord = msg.cfg.pi === 2 ? 'epica' : msg.cfg.pi === 1 ? 'larga' : 'normal';
-        room.cfgLabel = `${msg.cfg.p1 || 1}v${msg.cfg.p2 || 1} ${pitchWord}`;
-        if (room.guest && !room.guest.destroyed && room.guest.writable) {
-          sendWs(room.guest, { type: 'sync_rules', cfg: msg.cfg });
-        }
+        room.cfg = {
+          p1: Math.max(1, Math.min(5, Number(msg.cfg.p1) || 1)),
+          p2: Math.max(1, Math.min(5, Number(msg.cfg.p2) || 1)),
+          pi: Number(msg.cfg.pi) || 0,
+          rd: Number(msg.cfg.rd) || 1,
+          tc: msg.cfg.tc || 'closest',
+          ep: Boolean(msg.cfg.ep),
+          ab: msg.cfg.ab !== false
+        };
+        reconcileSlotsForCfg(room);
+        room.cfgLabel = formatCfgLabel(room.cfg);
+        const roster = getPlayersRoster(room);
+        broadcastToRoom(room, { type: 'sync_rules', cfg: room.cfg, players: roster }, socket);
+        broadcastToRoom(room, { type: 'room_players', players: roster, cfg: room.cfg });
         broadcastRoomsList();
       }
       break;
@@ -463,7 +712,7 @@ function getLocalIP() {
 
 server.listen(PORT, '0.0.0.0', () => {
   console.log('====================================================');
-  console.log('  A Small World Cup - Multiplayer Server');
+  console.log('  A Small World Cup - Multiplayer Server (Up to 5v5)');
   console.log(`  Local: http://localhost:${PORT}`);
   console.log(`  LAN:   http://${getLocalIP()}:${PORT}`);
   console.log('====================================================');
