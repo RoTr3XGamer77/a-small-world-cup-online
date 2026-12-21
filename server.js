@@ -79,6 +79,10 @@ function formatCfgLabel(cfg) {
   const pitchWord = cfg && cfg.pi === 2 ? 'epica' : (cfg && cfg.pi === 1 ? 'larga' : 'normal');
   const rd = (cfg && cfg.rd) || 1;
   const extras = [];
+  if (cfg && cfg.me && cfg.me !== 't90') {
+    const meMap = { t25: '25s', t120: '120s', gg: '1gol', g3: '3g', g5: '5g', g7: '7g', g10: '10g' };
+    extras.push(meMap[cfg.me] || String(cfg.me));
+  }
   if (rd > 1) extras.push(`${rd}r`);
   if (cfg && cfg.ep) extras.push('prop');
   if (cfg && cfg.ab === false) extras.push('sin-bots');
