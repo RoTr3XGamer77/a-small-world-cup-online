@@ -79,6 +79,16 @@ function formatCfgLabel(cfg) {
   const pitchWord = cfg && cfg.pi === 2 ? 'epica' : (cfg && cfg.pi === 1 ? 'larga' : 'normal');
   const rd = (cfg && cfg.rd) || 1;
   const extras = [];
+  if (cfg && cfg.tn && cfg.tn !== 'off') {
+    const tnMap = {
+      grp_8: 'torneo-g8',
+      grp_4: 'torneo-g4',
+      ko_32: '16avos',
+      ko_16: '8vos',
+      ko_8: '4tos'
+    };
+    extras.push(tnMap[cfg.tn] || 'torneo');
+  }
   if (cfg && cfg.me && cfg.me !== 't90') {
     const meMap = { t25: '25s', t120: '120s', gg: '1gol', g3: '3g', g5: '5g', g7: '7g', g10: '10g' };
     extras.push(meMap[cfg.me] || String(cfg.me));
@@ -87,6 +97,21 @@ function formatCfgLabel(cfg) {
   if (cfg && cfg.ep) extras.push('prop');
   if (cfg && cfg.ab === false) extras.push('sin-bots');
   return `${p1}v${p2} ${pitchWord}${extras.length ? ' ' + extras.join(' ') : ''}`;
+}
+
+function normalizeCfg(raw) {
+  const c = raw && typeof raw === 'object' ? raw : {};
+  return {
+    p1: Math.max(1, Math.min(5, Number(c.p1) || 1)),
+    p2: Math.max(1, Math.min(5, Number(c.p2) || 1)),
+    pi: Number(c.pi) || 0,
+    rd: Number(c.rd) || 1,
+    tc: c.tc || 'closest',
+    ep: Boolean(c.ep),
+    ab: c.ab !== false,
+    me: typeof c.me === 'string' ? c.me : 't90',
+    tn: typeof c.tn === 'string' ? c.tn : 'off'
+  };
 }
 
 function getPlayersRoster(room) {
@@ -285,6 +310,7 @@ function cleanupClient(socket) {
         g._roomCode = null;
         g._role = null;
         g._peerId = null;
+        g._inMatch = false;
       }
       rooms.delete(code);
       broadcastRoomsList();
@@ -354,15 +380,7 @@ function handleMessage(socket, rawText) {
       const code = generateRoomCode();
       const now = Date.now();
       const hostName = String(msg.hostName || 'Host').slice(0, 12);
-      const cfg = msg.cfg && typeof msg.cfg === 'object' ? {
-        p1: Math.max(1, Math.min(5, Number(msg.cfg.p1) || 1)),
-        p2: Math.max(1, Math.min(5, Number(msg.cfg.p2) || 1)),
-        pi: Number(msg.cfg.pi) || 0,
-        rd: Number(msg.cfg.rd) || 1,
-        tc: msg.cfg.tc || 'closest',
-        ep: Boolean(msg.cfg.ep),
-        ab: msg.cfg.ab !== false
-      } : { p1: 1, p2: 1, pi: 0, rd: 1, tc: 'closest', ep: false, ab: true };
+      const cfg = normalizeCfg(msg.cfg);
 
       const room = {
         code,
@@ -407,6 +425,7 @@ function handleMessage(socket, rawText) {
     }
 
     case 'list_rooms': {
+      socket._inMatch = false;
       sendWs(socket, { type: 'rooms_list', rooms: getPublicRoomsList() });
       break;
     }
@@ -511,6 +530,7 @@ function handleMessage(socket, rawText) {
       if (room && room.host === socket) {
         if (room.host) { room.host._roomCode = null; room.host._role = null; room.host._peerId = null; room.host._inMatch = false; }
         for (const g of room.guests.values()) {
+          sendWs(g, { type: 'peer_left', role: 'host', name: room.hostName || 'Anfitrión', inMatch: false });
           g._roomCode = null; g._role = null; g._peerId = null; g._inMatch = false;
         }
         rooms.delete(code);
@@ -542,7 +562,8 @@ function handleMessage(socket, rawText) {
     }
 
     case 'round_toast':
-    case 'match_over': {
+    case 'match_over':
+    case 'tournament_state': {
       const room = rooms.get(socket._roomCode);
       if (room && room.host === socket) {
         broadcastToRoom(room, msg, socket);
@@ -576,15 +597,7 @@ function handleMessage(socket, rawText) {
     case 'sync_rules': {
       const room = rooms.get(socket._roomCode);
       if (room && room.host === socket && msg.cfg) {
-        room.cfg = {
-          p1: Math.max(1, Math.min(5, Number(msg.cfg.p1) || 1)),
-          p2: Math.max(1, Math.min(5, Number(msg.cfg.p2) || 1)),
-          pi: Number(msg.cfg.pi) || 0,
-          rd: Number(msg.cfg.rd) || 1,
-          tc: msg.cfg.tc || 'closest',
-          ep: Boolean(msg.cfg.ep),
-          ab: msg.cfg.ab !== false
-        };
+        room.cfg = normalizeCfg(msg.cfg);
         reconcileSlotsForCfg(room);
         room.cfgLabel = formatCfgLabel(room.cfg);
         const roster = getPlayersRoster(room);

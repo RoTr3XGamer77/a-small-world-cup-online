@@ -24,6 +24,20 @@
     { id: 'g7', label: 'meta: a 7 goles', nativeLabel: 'fin: 7 goles', short: '7g', type: 'goals', val: 7 },
     { id: 'g10', label: 'meta: a 10 goles', nativeLabel: 'fin: 10 goles', short: '10g', type: 'goals', val: 10 }
   ];
+  const TOURNAMENT_PRESETS = [
+    { id: 'off', label: 'torneo: off (partido)', short: '', groups: 0, koSize: 0 },
+    { id: 'grp_8', label: 'torneo: grupos+8vos->final', short: 'grp+8vos', groups: 8, koSize: 16 },
+    { id: 'grp_4', label: 'torneo: grupos+4tos->final', short: 'grp+4tos', groups: 4, koSize: 8 },
+    { id: 'ko_32', label: 'torneo: 16avos -> final', short: '16avos', groups: 0, koSize: 32 },
+    { id: 'ko_16', label: 'torneo: 8vos -> final', short: '8vos', groups: 0, koSize: 16 },
+    { id: 'ko_8', label: 'torneo: 4tos -> final', short: '4tos', groups: 0, koSize: 8 }
+  ];
+  const TOURNAMENT_NATIONS = [
+    'ARGENTINA', 'BRASIL', 'FRANCIA', 'ESPANA', 'ALEMANIA', 'INGLATERRA', 'ITALIA', 'PORTUGAL',
+    'HOLANDA', 'URUGUAY', 'COLOMBIA', 'MEXICO', 'CROACIA', 'JAPON', 'MARRUECOS', 'BELGICA',
+    'SUIZA', 'EEUU', 'CHILE', 'COREA SUR', 'SENEGAL', 'POLONIA', 'DINAMARCA', 'SUECIA',
+    'AUSTRALIA', 'ECUADOR', 'PERU', 'AUSTRIA', 'NIGERIA', 'EGIPTO', 'NORUEGA', 'CANADA'
+  ];
   const CAM_PRESETS = ['pelota', 'jugador', 'completa'];
   const SKIN_PRESETS = [
     { id: 'clasico', label: 'CLÁSICO', t0s: null, t1s: null },
@@ -105,6 +119,8 @@
     propScale: false,
     allowBots: true,
     matchEndIdx: 0,
+    tournamentIdx: 0,
+    tournament: null, // Active Online Tournament state
     roundsIdx: 0,
     roundsTarget: 1,
     _goalLimitReached: false,
@@ -164,6 +180,7 @@
         propScale: state.propScale,
         allowBots: state.allowBots,
         matchEndIdx: state.matchEndIdx,
+        tournamentIdx: state.tournamentIdx,
         customWsHost: state.customWsHost,
         roundsIdx: state.roundsIdx,
         teamControl: state.teamControl,
@@ -199,6 +216,7 @@
       if (typeof s.propScale === 'boolean') state.propScale = s.propScale;
       if (typeof s.allowBots === 'boolean') state.allowBots = s.allowBots;
       if (typeof s.matchEndIdx === 'number' && MATCH_END_PRESETS[s.matchEndIdx]) state.matchEndIdx = s.matchEndIdx;
+      if (typeof s.tournamentIdx === 'number' && TOURNAMENT_PRESETS[s.tournamentIdx]) state.tournamentIdx = s.tournamentIdx;
       if (typeof s.customWsHost === 'string') state.customWsHost = s.customWsHost.trim().slice(0, 40);
       if (typeof s.roundsIdx === 'number' && ROUNDS_PRESETS[s.roundsIdx]) {
         state.roundsIdx = s.roundsIdx;
@@ -496,6 +514,10 @@
 
   function getMatchEndPreset() {
     return MATCH_END_PRESETS[state.matchEndIdx] || MATCH_END_PRESETS[0];
+  }
+
+  function getTournamentPreset() {
+    return TOURNAMENT_PRESETS[state.tournamentIdx] || TOURNAMENT_PRESETS[0];
   }
 
   function getTitleLabelForVar(varIdx) {
@@ -1242,7 +1264,8 @@
       tc: state.teamControl,
       ep: Boolean(state.propScale),
       ab: Boolean(state.allowBots),
-      me: getMatchEndPreset().id
+      me: getMatchEndPreset().id,
+      tn: getTournamentPreset().id
     };
   }
 
@@ -1339,6 +1362,13 @@
 
   function cycleMatchEnd() {
     state.matchEndIdx = (state.matchEndIdx + 1) % MATCH_END_PRESETS.length;
+    saveSettings();
+    updateNativeTitleMenu();
+    sendSyncRules();
+  }
+
+  function cycleTournament() {
+    state.tournamentIdx = (state.tournamentIdx + 1) % TOURNAMENT_PRESETS.length;
     saveSettings();
     updateNativeTitleMenu();
     sendSyncRules();
@@ -1685,20 +1715,21 @@
         }
       } else {
         // Section 1: Mi Perfil y Cámara (individual per player)
-        if (pt.y >= 102 && pt.y <= 126) { editPlayerName(); return; }
-        if (pt.y >= 130 && pt.y <= 154) { cycleCamMode(); return; }
+        if (pt.y >= 98 && pt.y <= 118) { editPlayerName(); return; }
+        if (pt.y >= 121 && pt.y <= 141) { cycleCamMode(); return; }
         // Section 2: Reglas de Partida (Host only when inside a room)
-        if (pt.y >= 176 && pt.y <= 354 && state.roomCode && state.role === 'guest') {
+        if (pt.y >= 160 && pt.y <= 346 && state.roomCode && state.role === 'guest') {
           setStatusMsg('Solo el anfitrión edita las reglas', true);
           return;
         }
-        if (pt.y >= 174 && pt.y <= 196) { cycleTeams(); return; }
-        if (pt.y >= 199 && pt.y <= 221) { cyclePitch(); return; }
-        if (pt.y >= 224 && pt.y <= 246) { cyclePropScale(); return; }
-        if (pt.y >= 249 && pt.y <= 271) { cycleMatchEnd(); return; }
-        if (pt.y >= 274 && pt.y <= 296) { cycleRounds(); return; }
-        if (pt.y >= 299 && pt.y <= 321) { cycleAllowBots(); return; }
-        if (pt.y >= 324 && pt.y <= 346) { cycleMultiControl(); return; }
+        if (pt.y >= 162 && pt.y <= 182) { cycleTeams(); return; }
+        if (pt.y >= 185 && pt.y <= 205) { cyclePitch(); return; }
+        if (pt.y >= 208 && pt.y <= 228) { cyclePropScale(); return; }
+        if (pt.y >= 231 && pt.y <= 251) { cycleMatchEnd(); return; }
+        if (pt.y >= 254 && pt.y <= 274) { cycleTournament(); return; }
+        if (pt.y >= 277 && pt.y <= 297) { cycleRounds(); return; }
+        if (pt.y >= 300 && pt.y <= 320) { cycleAllowBots(); return; }
+        if (pt.y >= 323 && pt.y <= 343) { cycleMultiControl(); return; }
       }
       return;
     }
@@ -1811,6 +1842,19 @@
     if (!rt || !rt.ja || rt.ja.name !== 'titolo') return;
     const xy = getEventClientXY(e);
     const pt = clientToGame(xy.x, xy.y);
+
+    if (state.tournament && state.tournament.overlayOpen) {
+      const lwT = (rt && rt.O) ? rt.O : 700;
+      const lhT = (rt && rt.N) ? rt.N : 400;
+      const normT = { x: pt.x * (700 / lwT), y: pt.y * (400 / lhT) };
+      e.stopImmediatePropagation();
+      e.stopPropagation();
+      e.preventDefault();
+      if (shouldFireMenuTap(e, pt)) {
+        handleTournamentOverlayClick(normT);
+      }
+      return true;
+    }
 
     if (state.lobbyOpen) {
       const lwL = (rt && rt.O) ? rt.O : 700;
@@ -2227,6 +2271,10 @@
     const pitchWord = cfg && cfg.pi === 2 ? 'epica' : (cfg && cfg.pi === 1 ? 'larga' : 'normal');
     const rd = (cfg && cfg.rd) || 1;
     const extras = [];
+    if (cfg && cfg.tn && cfg.tn !== 'off') {
+      const tnObj = TOURNAMENT_PRESETS.find((x) => x.id === cfg.tn);
+      extras.push(tnObj ? tnObj.short : 'torneo');
+    }
     if (cfg && cfg.me && cfg.me !== 't90') {
       const meObj = MATCH_END_PRESETS.find((m) => m.id === cfg.me);
       extras.push(meObj ? meObj.short : String(cfg.me));
@@ -2680,29 +2728,411 @@
     }
   }
 
+  // =========================================================================
+  // 2C. ONLINE TOURNAMENT ENGINE (GROUPS -> DIECISEISAVOS -> OCTAVOS -> CUARTOS -> SEMIFINAL -> FINAL)
+  // =========================================================================
+  const PHASE_META = {
+    groups: { name: 'FASE DE GRUPOS', short: 'FASE DE GRUPOS' },
+    r32: { name: 'DIECISEISAVOS DE FINAL', short: 'DIECISEISAVOS' },
+    r16: { name: 'OCTAVOS DE FINAL', short: 'OCTAVOS DE FINAL' },
+    qf: { name: 'CUARTOS DE FINAL', short: 'CUARTOS DE FINAL' },
+    sf: { name: 'SEMIFINAL', short: 'SEMIFINAL' },
+    final: { name: 'GRAN FINAL', short: '🏆 GRAN FINAL' }
+  };
+
+  function getTournamentPhaseTitles(t) {
+    if (!t) return { title: '', short: '' };
+    if (t.phase === 'groups') {
+      return {
+        title: `FASE DE GRUPOS · JORNADA ${t.matchday} DE 3`,
+        short: `GRUPOS · J${t.matchday}/3`
+      };
+    }
+    const pm = PHASE_META[t.phase] || { name: 'TORNEO', short: 'TORNEO' };
+    return { title: pm.name, short: pm.short };
+  }
+
+  function buildOnlineTeamName(teamIdx) {
+    const squad = state.roomPlayers.filter((p) => p.team === teamIdx).map((p) => p.name);
+    if (squad.length === 1) return `${squad[0]} FC`.slice(0, 12);
+    if (squad.length > 1) return `${squad[0]}+${squad.length - 1}`.slice(0, 12);
+    return teamIdx === 0 ? `${state.playerName || 'J1'} FC`.slice(0, 12) : 'ROJO FC';
+  }
+
+  function simScorePair(isKnockout) {
+    let a = Math.floor(Math.random() * 4);
+    let b = Math.floor(Math.random() * 4);
+    if (isKnockout && a === b) {
+      if (Math.random() < 0.5) a++;
+      else b++;
+    }
+    return [a, b];
+  }
+
+  function sortGroupRows(rows) {
+    return rows.slice().sort((x, y) => (y.pts - x.pts) || ((y.gf - y.gc) - (x.gf - x.gc)) || (y.gf - x.gf));
+  }
+
+  function simulateBracketToEnd(startPhase, pairs) {
+    let curPhase = startPhase;
+    let curPairs = pairs;
+    const order = ['r32', 'r16', 'qf', 'sf', 'final'];
+    while (true) {
+      for (let i = 0; i < curPairs.length; i++) {
+        const p = curPairs[i];
+        if (p.winner) continue;
+        const [sa, sb] = simScorePair(true);
+        p.sa = sa;
+        p.sb = sb;
+        p.winner = sa >= sb ? p.a : p.b;
+      }
+      if (curPhase === 'final' || curPairs.length <= 1) {
+        return curPairs[0] ? curPairs[0].winner : '';
+      }
+      const nextPhase = order[order.indexOf(curPhase) + 1] || 'final';
+      const nextPairs = [];
+      for (let i = 0; i < curPairs.length; i += 2) {
+        nextPairs.push({
+          a: curPairs[i].winner,
+          b: (curPairs[i + 1] && curPairs[i + 1].winner) || 'CPU',
+          sa: null,
+          sb: null,
+          winner: null
+        });
+      }
+      curPhase = nextPhase;
+      curPairs = nextPairs;
+    }
+  }
+
+  function initTournamentState() {
+    const tp = getTournamentPreset();
+    if (!tp || tp.id === 'off') {
+      state.tournament = null;
+      return null;
+    }
+    const myClub = buildOnlineTeamName(0);
+    const hasRedHumans = state.roomPlayers.some((p) => p.team === 1);
+    const redClub = hasRedHumans ? buildOnlineTeamName(1) : null;
+    const used = new Set([myClub]);
+    if (redClub) used.add(redClub);
+    const pool = TOURNAMENT_NATIONS.filter((n) => !used.has(n));
+    const totalTeams = tp.groups > 0 ? tp.groups * 4 : tp.koSize;
+    const teams = [myClub];
+    if (redClub) teams.push(redClub);
+    for (let i = 0; teams.length < totalTeams && i < pool.length; i++) {
+      teams.push(pool[i]);
+    }
+    while (teams.length < totalTeams) teams.push(`CLUB #${teams.length + 1}`);
+
+    const t = {
+      active: true,
+      presetId: tp.id,
+      koSize: tp.koSize,
+      phase: tp.groups > 0 ? 'groups' : (tp.koSize === 32 ? 'r32' : (tp.koSize === 16 ? 'r16' : 'qf')),
+      phaseTitle: '',
+      shortTitle: '',
+      matchday: 1,
+      myClub,
+      oppName: teams[1],
+      groups: [],
+      bracket: [],
+      status: 'playing',
+      champion: '',
+      overlayOpen: false,
+      autoNextAt: 0
+    };
+
+    if (tp.groups > 0) {
+      for (let g = 0; g < tp.groups; g++) {
+        const gTeams = teams.slice(g * 4, g * 4 + 4);
+        t.groups.push({
+          letter: String.fromCharCode(65 + g),
+          rows: gTeams.map((name) => ({ name, pj: 0, pg: 0, pe: 0, pp: 0, gf: 0, gc: 0, pts: 0 }))
+        });
+      }
+      t.oppName = t.groups[0].rows[1].name;
+    } else {
+      for (let i = 0; i < teams.length; i += 2) {
+        t.bracket.push({ a: teams[i], b: teams[i + 1], sa: null, sb: null, winner: null });
+      }
+      t.oppName = t.bracket[0].b;
+    }
+
+    const titles = getTournamentPhaseTitles(t);
+    t.phaseTitle = titles.title;
+    t.shortTitle = titles.short;
+    state.tournament = t;
+    return t;
+  }
+
+  function applyGroupResult(rows, idxA, idxB, sa, sb) {
+    const a = rows[idxA], b = rows[idxB];
+    if (!a || !b) return;
+    a.pj++; b.pj++;
+    a.gf += sa; a.gc += sb;
+    b.gf += sb; b.gc += sa;
+    if (sa > sb) { a.pg++; a.pts += 3; b.pp++; }
+    else if (sb > sa) { b.pg++; b.pts += 3; a.pp++; }
+    else { a.pe++; b.pe++; a.pts += 1; b.pts += 1; }
+  }
+
+  function advanceTournamentAfterMatch(s0, s1) {
+    const t = state.tournament;
+    if (!t || !t.active) return false;
+    const order = ['r32', 'r16', 'qf', 'sf', 'final'];
+    const myWonMatch = s0 > s1 || (s0 === s1 && state.round0 > state.round1);
+
+    if (t.phase === 'groups') {
+      const schedules = [
+        [[0, 1], [2, 3]],
+        [[0, 2], [1, 3]],
+        [[0, 3], [1, 2]]
+      ];
+      const sch = schedules[t.matchday - 1] || schedules[0];
+      for (let g = 0; g < t.groups.length; g++) {
+        const rows = t.groups[g].rows;
+        if (g === 0) {
+          const oppIdx = rows.findIndex((r) => r.name === t.oppName);
+          const pairA = [0, oppIdx > 0 ? oppIdx : 1];
+          const rem = [1, 2, 3].filter((x) => x !== pairA[1]);
+          applyGroupResult(rows, pairA[0], pairA[1], s0, s1);
+          const [rb0, rb1] = simScorePair(false);
+          applyGroupResult(rows, rem[0], rem[1], rb0, rb1);
+        } else {
+          for (let m = 0; m < sch.length; m++) {
+            const [ra, rb] = simScorePair(false);
+            applyGroupResult(rows, sch[m][0], sch[m][1], ra, rb);
+          }
+        }
+      }
+
+      if (t.matchday < 3) {
+        t.matchday++;
+        const nextOppIdx = t.matchday;
+        t.oppName = (t.groups[0].rows[nextOppIdx] && t.groups[0].rows[nextOppIdx].name) || 'CPU';
+        t.status = 'between';
+      } else {
+        const firsts = [], seconds = [];
+        for (let g = 0; g < t.groups.length; g++) {
+          t.groups[g].rows = sortGroupRows(t.groups[g].rows);
+          firsts.push(t.groups[g].rows[0].name);
+          seconds.push(t.groups[g].rows[1].name);
+        }
+        const myPos = t.groups[0].rows.findIndex((r) => r.name === t.myClub);
+        const koPairs = [];
+        for (let g = 0; g < t.groups.length; g += 2) {
+          koPairs.push({ a: firsts[g], b: seconds[g + 1] || seconds[g], sa: null, sb: null, winner: null });
+          koPairs.push({ a: firsts[g + 1] || firsts[g], b: seconds[g], sa: null, sb: null, winner: null });
+        }
+        const koPhase = t.groups.length >= 8 ? 'r16' : 'qf';
+        if (myPos >= 0 && myPos <= 1) {
+          const myPairIdx = koPairs.findIndex((p) => p.a === t.myClub || p.b === t.myClub);
+          if (myPairIdx > 0) {
+            const tmp = koPairs[0];
+            koPairs[0] = koPairs[myPairIdx];
+            koPairs[myPairIdx] = tmp;
+          }
+          if (koPairs[0].b === t.myClub) {
+            const swapN = koPairs[0].a;
+            koPairs[0].a = koPairs[0].b;
+            koPairs[0].b = swapN;
+          }
+          t.phase = koPhase;
+          t.bracket = koPairs;
+          t.oppName = koPairs[0].b;
+          t.status = 'between';
+        } else {
+          t.phase = koPhase;
+          t.bracket = koPairs;
+          t.status = 'eliminated';
+          t.champion = simulateBracketToEnd(koPhase, koPairs.map((p) => ({ ...p })));
+        }
+      }
+    } else {
+      const p0 = t.bracket[0];
+      const finalS0 = s0 === s1 ? (myWonMatch ? s0 + 1 : s0) : s0;
+      const finalS1 = s0 === s1 ? (myWonMatch ? s1 : s1 + 1) : s1;
+      if (p0) {
+        p0.sa = finalS0;
+        p0.sb = finalS1;
+        p0.winner = finalS0 > finalS1 ? p0.a : p0.b;
+      }
+      for (let i = 1; i < t.bracket.length; i++) {
+        const bp = t.bracket[i];
+        const [bsa, bsb] = simScorePair(true);
+        bp.sa = bsa;
+        bp.sb = bsb;
+        bp.winner = bsa >= bsb ? bp.a : bp.b;
+      }
+
+      if (p0 && p0.winner === t.myClub) {
+        if (t.phase === 'final' || t.bracket.length <= 1) {
+          t.status = 'champion';
+          t.champion = t.myClub;
+        } else {
+          const nextPhase = order[order.indexOf(t.phase) + 1] || 'final';
+          const nextPairs = [];
+          for (let i = 0; i < t.bracket.length; i += 2) {
+            nextPairs.push({
+              a: t.bracket[i].winner,
+              b: (t.bracket[i + 1] && t.bracket[i + 1].winner) || 'CPU',
+              sa: null,
+              sb: null,
+              winner: null
+            });
+          }
+          t.phase = nextPhase;
+          t.bracket = nextPairs;
+          t.oppName = nextPairs[0].b;
+          t.status = 'between';
+        }
+      } else {
+        t.status = 'eliminated';
+        if (t.phase === 'final' || t.bracket.length <= 1) {
+          t.champion = (p0 && p0.winner) || 'RIVAL';
+        } else {
+          const nextPhase = order[order.indexOf(t.phase) + 1] || 'final';
+          const nextPairs = [];
+          for (let i = 0; i < t.bracket.length; i += 2) {
+            nextPairs.push({
+              a: t.bracket[i].winner,
+              b: (t.bracket[i + 1] && t.bracket[i + 1].winner) || 'CPU',
+              sa: null,
+              sb: null,
+              winner: null
+            });
+          }
+          t.champion = simulateBracketToEnd(nextPhase, nextPairs);
+        }
+      }
+    }
+
+    const titles = getTournamentPhaseTitles(t);
+    t.phaseTitle = titles.title;
+    t.shortTitle = titles.short;
+    t.overlayOpen = true;
+    t.autoNextAt = t.status === 'between' ? (performance.now() + 4500) : 0;
+    return true;
+  }
+
+  function sanitizeTournamentForNet(t) {
+    if (!t) return null;
+    return {
+      active: t.active,
+      presetId: t.presetId,
+      koSize: t.koSize,
+      phase: t.phase,
+      phaseTitle: t.phaseTitle,
+      shortTitle: t.shortTitle,
+      matchday: t.matchday,
+      myClub: t.myClub,
+      oppName: t.oppName,
+      groups: t.groups ? t.groups.slice(0, 2) : [],
+      bracket: t.bracket ? t.bracket.slice(0, 16) : [],
+      status: t.status,
+      champion: t.champion,
+      overlayOpen: t.overlayOpen
+    };
+  }
+
+  function resetMatchRuntimeCounters() {
+    state.lastScore0 = 0;
+    state.lastScore1 = 0;
+    state.lastBallUid = 0;
+    state.goalActive = false;
+    state._goalLimitReached = false;
+    state._goalLimitWinAt = 0;
+    state.shiftedUids.clear();
+    state.shiftedPitchUids.clear();
+    state.shiftedP1Uids.clear();
+    state.cpuNextKickAt.length = 0;
+    state.botNextKickAt = {};
+    setVar('score0', 0);
+    setVar('score1', 0);
+    setVar('tempo', 0);
+    setVar('tempoRecupero', 0);
+  }
+
+  function hostLaunchNextTournamentMatch() {
+    const t = state.tournament;
+    if (!t || !t.active) return;
+    t.overlayOpen = false;
+    t.autoNextAt = 0;
+    t.status = 'playing';
+    const titles = getTournamentPhaseTitles(t);
+    t.phaseTitle = titles.title;
+    t.shortTitle = titles.short;
+    state.currentRound = 1;
+    state.round0 = 0;
+    state.round1 = 0;
+    resetMatchRuntimeCounters();
+    state.startingMatchUntil = performance.now() + 1500;
+    state.snapBuffer.length = 0;
+    rebuildHumanSlots(state.roomPlayers);
+    const tPayload = sanitizeTournamentForNet(t);
+    sendWs({ type: 'tournament_state', tournament: tPayload });
+    const startPayload = {
+      type: 'start_match',
+      cfg: getCurrentRulesCfg(),
+      players: state.roomPlayers,
+      tournament: tPayload
+    };
+    sendWs(startPayload);
+    sendMyLook();
+    goToLayout('partita');
+  }
+
+  function exitTournamentNow() {
+    const wasOnline = state.mode === 'online' && state.roomCode;
+    const wasHost = state.role === 'host';
+    state.tournament = null;
+    if (wasOnline) {
+      if (wasHost) sendWs({ type: 'end_match' });
+      leaveOrCloseCurrentRoom(true);
+    }
+    goToLayout('titolo');
+  }
+
+  function handleTournamentOverlayClick(pt) {
+    const t = state.tournament;
+    if (!t || !t.overlayOpen) return;
+    if (pt.y >= 12 && pt.y <= 36 && pt.x >= 526 && pt.x <= 680) {
+      exitTournamentNow();
+      return;
+    }
+    if (pt.y >= 344 && pt.y <= 380 && pt.x >= 360 && pt.x <= 672) {
+      if (t.status === 'champion' || t.status === 'eliminated') {
+        exitTournamentNow();
+      } else if (state.role === 'host') {
+        hostLaunchNextTournamentMatch();
+      }
+    }
+  }
+
   function hostStartOnlineMatch() {
     state.autoStartAt = 0;
     state._endingRoom = false;
     state.currentRound = 1;
     state.round0 = 0;
     state.round1 = 0;
-    state.lastScore0 = 0;
-    state.lastScore1 = 0;
-    state.lastBallUid = 0;
-    state.goalActive = false;
-    state.shiftedUids.clear();
-    state.shiftedPitchUids.clear();
-    state.shiftedP1Uids.clear();
+    resetMatchRuntimeCounters();
     state.startingMatchUntil = performance.now() + 1500;
     state.snapBuffer.length = 0;
     if (state.netKind === 'p2p' && state.roomCode) {
       deleteFirebaseRoom(state.roomCode);
     }
     rebuildHumanSlots(state.roomPlayers);
+    const tObj = initTournamentState();
+    const tPayload = sanitizeTournamentForNet(tObj);
+    if (tPayload) {
+      sendWs({ type: 'tournament_state', tournament: tPayload });
+    }
     const startPayload = {
       type: 'start_match',
       cfg: getCurrentRulesCfg(),
-      players: state.roomPlayers
+      players: state.roomPlayers,
+      tournament: tPayload
     };
     sendWs(startPayload);
     sendMyLook();
@@ -2714,7 +3144,9 @@
     }, 250);
     closeLobby();
     goToLayout('partita');
-    showInGameToast(`⚽ RONDA NÚMERO 1${state.roundsTarget > 1 ? ' DE ' + state.roundsTarget : ''} CARGADA`, 2200);
+    if (!tPayload) {
+      showInGameToast(`⚽ RONDA NÚMERO 1${state.roundsTarget > 1 ? ' DE ' + state.roundsTarget : ''} CARGADA`, 2400);
+    }
   }
 
   function leaveOrCloseCurrentRoom(resetToCpu) {
@@ -2734,6 +3166,7 @@
     state.roomPlayers = [];
     state.humanSlots.clear();
     state.slotLooks = {};
+    state.tournament = null;
     state.myPeerId = 'host';
     state.myTeam = 0;
     state.mySlot = 0;
@@ -2756,7 +3189,8 @@
     const leftName = (info && info.name) || 'Jugador';
     // Host or Guests when a Guest leaves during an active match: CPU seamlessly takes over their slot!
     const inPartitaNow = Boolean(state.rt && state.rt.ja && state.rt.ja.name === 'partita');
-    if (leftRole === 'guest' && (inPartitaNow || info?.inMatch) && state.roomCode) {
+    const inTournamentNow = Boolean(state.tournament && state.tournament.active);
+    if (leftRole === 'guest' && (inPartitaNow || inTournamentNow || info?.inMatch) && state.roomCode) {
       const remGuests = state.roomPlayers.filter((p) => !p.isHost).length;
       state.peerConnected = remGuests > 0;
       const cpuMsg = `⚠️ ${leftName} salió · CPU tomó su lugar`;
@@ -2823,6 +3257,10 @@
     if (cfg.me) {
       const mi = MATCH_END_PRESETS.findIndex((m) => m.id === cfg.me);
       if (mi !== -1) state.matchEndIdx = mi;
+    }
+    if (cfg.tn) {
+      const ti = TOURNAMENT_PRESETS.findIndex((t) => t.id === cfg.tn);
+      if (ti !== -1) state.tournamentIdx = ti;
     }
   }
 
@@ -2981,6 +3419,12 @@
             state.roomPlayers = msg.players;
             rebuildHumanSlots(msg.players);
           }
+          if (msg.tournament) {
+            state.tournament = msg.tournament;
+            state.tournament.overlayOpen = false;
+          } else if (getTournamentPreset().id === 'off') {
+            state.tournament = null;
+          }
           state.autoStartAt = 0;
           state._endingRoom = false;
           state.currentRound = (msg.cfg && msg.cfg.cr) ? msg.cfg.cr : 1;
@@ -2989,13 +3433,7 @@
             state.round0 = msg.cfg.r0;
             state.round1 = msg.cfg.r1;
           }
-          state.lastScore0 = 0;
-          state.lastScore1 = 0;
-          state.lastBallUid = 0;
-          state.goalActive = false;
-          state.shiftedUids.clear();
-          state.shiftedPitchUids.clear();
-          state.shiftedP1Uids.clear();
+          resetMatchRuntimeCounters();
           state.startingMatchUntil = performance.now() + 1500;
           state.snapBuffer.length = 0;
           sendMyLook();
@@ -3003,12 +3441,25 @@
           goToLayout('partita');
           const t0N = (state.slotLooks['0_0'] && state.slotLooks['0_0'].name) || 'AZUL';
           const t1N = (state.slotLooks['1_0'] && state.slotLooks['1_0'].name) || (state.myTeam === 1 ? state.playerName : 'ROJO');
-          showInGameToast(
-            state.currentRound === 1
-              ? `⚽ RONDA NÚMERO 1${state.roundsTarget > 1 ? ' DE ' + state.roundsTarget : ''} CARGADA`
-              : `⚽ RONDA ${state.currentRound}${state.roundsTarget > 1 ? ' DE ' + state.roundsTarget : ''} · ${t0N} ${state.round0} - ${state.round1} ${t1N}`,
-            2600
-          );
+          if (!(state.tournament && state.tournament.active)) {
+            showInGameToast(
+              state.currentRound === 1
+                ? `⚽ RONDA NÚMERO 1${state.roundsTarget > 1 ? ' DE ' + state.roundsTarget : ''} CARGADA`
+                : `⚽ RONDA ${state.currentRound}${state.roundsTarget > 1 ? ' DE ' + state.roundsTarget : ''} · ${t0N} ${state.round0} - ${state.round1} ${t1N}`,
+              2600
+            );
+          }
+        }
+        break;
+
+      case 'tournament_state':
+        if (state.mode === 'online' && state.role === 'guest' && msg.tournament) {
+          state.tournament = msg.tournament;
+          if (state.tournament.overlayOpen) {
+            state.tournament.autoNextAt = state.tournament.status === 'between' ? (performance.now() + 4500) : 0;
+            closeLobby();
+            goToLayout('titolo');
+          }
         }
         break;
 
@@ -3093,6 +3544,8 @@
       r1: state.round1,
       cr: state.currentRound,
       tc: state.teamControl,
+      me: getMatchEndPreset().id,
+      tn: getTournamentPreset().id,
       oc: getHostOptionControl()
     };
     const cfgJson = JSON.stringify(cfgObj);
@@ -3157,6 +3610,14 @@
         state.round1 = c.r1;
         if (typeof c.cr === 'number') state.currentRound = c.cr;
         state.teamControl = c.tc;
+        if (c.me) {
+          const mi = MATCH_END_PRESETS.findIndex((m) => m.id === c.me);
+          if (mi !== -1) state.matchEndIdx = mi;
+        }
+        if (c.tn) {
+          const ti = TOURNAMENT_PRESETS.findIndex((t) => t.id === c.tn);
+          if (ti !== -1) state.tournamentIdx = ti;
+        }
         if (typeof c.oc === 'number') state.hostOptCtrl = c.oc;
         buf[b].c = null;
       }
@@ -3359,6 +3820,14 @@
       updateNativeTitleMenu();
     }
 
+    if (rt.ja.name === 'titolo' && state.tournament && state.tournament.overlayOpen) {
+      if (state.role === 'host' && state.tournament.status === 'between' && state.tournament.autoNextAt > 0 && now >= state.tournament.autoNextAt) {
+        hostLaunchNextTournamentMatch();
+        return;
+      }
+      return;
+    }
+
     if (rt.ja.name === 'titolo' && state.lobbyOpen) {
       if (state.roomCode && state.peerConnected && state.autoStartAt > 0 && state.role === 'host' && now >= state.autoStartAt) {
         hostStartOnlineMatch();
@@ -3380,9 +3849,11 @@
       if (!isNaN(curS1)) state.lastScore1 = curS1;
 
       const myN = state.playerName || (state.mode === 'cpu' ? 'TÚ' : 'J1');
-      const oppN = (state.mode === 'online' && state.peerLook && state.peerLook.name)
-        ? state.peerLook.name
-        : (state.mode === 'cpu' ? 'CPU' : 'J2');
+      const oppN = (state.mode === 'online' && state.tournament && state.tournament.active && !state.roomPlayers.some((p) => p.team === 1))
+        ? state.tournament.oppName
+        : ((state.mode === 'online' && state.peerLook && state.peerLook.name)
+          ? state.peerLook.name
+          : (state.mode === 'cpu' ? 'CPU' : 'J2'));
       const n1 = (state.mode === 'online' && state.role === 'guest') ? oppN : myN;
       const n2 = (state.mode === 'online' && state.role === 'guest') ? myN : oppN;
       setVar('team0name', n1);
@@ -3426,16 +3897,19 @@
       const ballObj = state.types['t1'] && state.types['t1'].i && state.types['t1'].i[0];
       const matchEnd = getMatchEndPreset();
       if (ballObj && ballObj.rb) {
-        if (matchEnd.type === 'time') {
-          ballObj.rb[5] = matchEnd.val;
-          ballObj.rb[7] = matchEnd.val;
-          if (matchEnd.val === 25 && (Number(getVar('tempoRecupero')) || 0) > 0) {
-            setVar('tempoRecupero', 0);
-          }
-        } else {
-          ballObj.rb[5] = 99999;
+        if (state.mode === 'online' && state.role === 'guest') {
           ballObj.rb[7] = 99999;
-          if (!(state.mode === 'online' && state.role === 'guest')) {
+          ballObj.rb[5] = 99999;
+        } else {
+          // rb[7] = tick interval in seconds (1.0 = 1°/s); rb[5] = duration limit!
+          ballObj.rb[7] = 1;
+          if (matchEnd.type === 'time') {
+            ballObj.rb[5] = matchEnd.val;
+            if (matchEnd.val === 25 && (Number(getVar('tempoRecupero')) || 0) > 0) {
+              setVar('tempoRecupero', 0);
+            }
+          } else {
+            ballObj.rb[5] = 99999;
             const reached = ((curS0 || 0) >= matchEnd.val || (curS1 || 0) >= matchEnd.val);
             if (reached && !state._goalLimitReached) {
               state._goalLimitReached = true;
@@ -3574,25 +4048,40 @@
         );
 
         if (!moreRounds) {
-          const champ = state.round0 > state.round1 ? n1 : (state.round1 > state.round0 ? n2 : (s0 >= s1 ? n1 : n2));
-          showInGameToast(`🏆 ¡CAMPEÓN: ${champ}! (${state.round0} - ${state.round1})`, 4200);
-          if (state.mode === 'online' && !state._endingRoom) {
-            state._endingRoom = true;
-            sendWs({ type: 'match_over', champ, r0: state.round0, r1: state.round1 });
-            setTimeout(() => {
-              state._endingRoom = false;
-              if (state.mode === 'online') {
-                sendWs({ type: 'end_match' });
-                leaveOrCloseCurrentRoom(true);
-                goToLayout('titolo');
-              }
-            }, 4000);
-          } else if (state.roundsTarget > 1) {
-            setTimeout(() => {
-              if (state.rt && state.rt.ja && state.rt.ja.name === 'win') {
-                goToLayout('titolo');
-              }
-            }, 4000);
+          if (state.mode === 'online' && state.tournament && state.tournament.active) {
+            advanceTournamentAfterMatch(s0, s1);
+            const tPayload = sanitizeTournamentForNet(state.tournament);
+            sendWs({ type: 'tournament_state', tournament: tPayload });
+            state._endingRoom = false;
+            goToLayout('titolo');
+            if (state.tournament.status === 'champion') {
+              showInGameToast(`🏆 ¡CAMPEÓN DEL TORNEO: ${state.tournament.champion}!`, 4500);
+            } else if (state.tournament.status === 'eliminated') {
+              showInGameToast(`ELIMINADO · CAMPEÓN: ${state.tournament.champion}`, 4000);
+            } else {
+              showInGameToast(`SIGUIENTE FASE: ${state.tournament.phaseTitle}`, 3000);
+            }
+          } else {
+            const champ = state.round0 > state.round1 ? n1 : (state.round1 > state.round0 ? n2 : (s0 >= s1 ? n1 : n2));
+            showInGameToast(`🏆 ¡CAMPEÓN: ${champ}! (${state.round0} - ${state.round1})`, 4200);
+            if (state.mode === 'online' && !state._endingRoom) {
+              state._endingRoom = true;
+              sendWs({ type: 'match_over', champ, r0: state.round0, r1: state.round1 });
+              setTimeout(() => {
+                state._endingRoom = false;
+                if (state.mode === 'online') {
+                  sendWs({ type: 'end_match' });
+                  leaveOrCloseCurrentRoom(true);
+                  goToLayout('titolo');
+                }
+              }, 4000);
+            } else if (state.roundsTarget > 1) {
+              setTimeout(() => {
+                if (state.rt && state.rt.ja && state.rt.ja.name === 'win') {
+                  goToLayout('titolo');
+                }
+              }, 4000);
+            }
           }
         } else {
           state.currentRound++;
@@ -3809,10 +4298,144 @@
     } else if (state.wasInPartita && rt.ja.name === 'titolo' && !state.lobbyOpen) {
       state.wasInPartita = false;
       state.exitMenuOpen = false;
-      if (state.mode === 'online' && (state.roomCode || state.peerConnected)) {
+      if (state.mode === 'online' && state.tournament && state.tournament.active) {
+        // Keep room alive between tournament phases
+      } else if (state.mode === 'online' && (state.roomCode || state.peerConnected)) {
         leaveOrCloseCurrentRoom(true);
         showInGameToast('Sala cerrada al salir del partido', 2500);
       }
+    }
+
+    if (rt.ja.name === 'titolo' && state.tournament && state.tournament.overlayOpen) {
+      const t = state.tournament;
+      const lw = overlay.width || 700;
+      const lh = overlay.height || 400;
+      octx.save();
+      octx.scale(lw / 700, lh / 400);
+      octx.imageSmoothingEnabled = false;
+      const pxBg = getPixelatedBg(previewImgs.messiBg, 175, 100);
+      if (pxBg) octx.drawImage(pxBg, 0, 0, 700, 400);
+      octx.fillStyle = 'rgba(6, 20, 14, 0.56)';
+      octx.fillRect(0, 0, 700, 400);
+
+      // Header bar
+      octx.fillStyle = 'rgba(10, 34, 24, 0.78)';
+      octx.fillRect(14, 10, 672, 30);
+      octx.strokeStyle = '#facc15';
+      octx.lineWidth = 2;
+      octx.strokeRect(14, 10, 672, 30);
+      drawGamePixelText(`torneo online · ${t.phaseTitle}`, 24, 17, 0.60, 'left', '#facc15');
+      octx.fillStyle = 'rgba(127, 29, 29, 0.78)';
+      octx.fillRect(526, 13, 154, 24);
+      octx.strokeStyle = '#ef4444';
+      octx.strokeRect(526, 13, 154, 24);
+      drawGamePixelText('salir torneo', 603, 19, 0.54, 'center', '#ffffff');
+
+      // Left column: Group Table OR Bracket Matches
+      octx.fillStyle = 'rgba(6, 18, 14, 0.66)';
+      octx.fillRect(16, 48, 324, 342);
+      octx.strokeStyle = 'rgba(255,255,255,0.35)';
+      octx.strokeRect(16, 48, 324, 342);
+
+      if (t.phase === 'groups' && t.groups && t.groups[0]) {
+        const gA = t.groups[0];
+        const sortedA = sortGroupRows(gA.rows);
+        drawGamePixelText(`grupo ${gA.letter} · tabla (top 2 clasifican)`, 26, 58, 0.50, 'left', '#86efac');
+        drawGamePixelText('equipo          pj  dg  pts', 26, 82, 0.45, 'left', '#93c5fd');
+        for (let r = 0; r < sortedA.length; r++) {
+          const row = sortedA[r];
+          const isMe = row.name === t.myClub;
+          const ry = 104 + r * 36;
+          octx.fillStyle = r < 2 ? 'rgba(20, 83, 45, 0.45)' : 'rgba(15, 23, 42, 0.45)';
+          octx.fillRect(24, ry, 308, 30);
+          octx.strokeStyle = isMe ? '#facc15' : (r < 2 ? '#22c55e' : 'rgba(148,163,184,0.35)');
+          octx.strokeRect(24, ry, 308, 30);
+          const dg = row.gf - row.gc;
+          const nm = row.name.slice(0, 11).padEnd(11, ' ');
+          drawGamePixelText(`${r + 1}.${nm} ${row.pj}  ${dg >= 0 ? '+' : ''}${dg}  ${row.pts}`, 32, ry + 8, 0.47, 'left', isMe ? '#facc15' : '#ffffff');
+        }
+        drawGamePixelText(`jornada ${t.matchday} de 3 · grupos activos: ${t.groups.length}`, 26, 264, 0.45, 'left', '#e2e8f0');
+        drawGamePixelText(`formato: ${state.p1Count}v${state.p2Count} · ${getMatchEndPreset().short}`, 26, 286, 0.45, 'left', '#93c5fd');
+      } else {
+        drawGamePixelText(`llaves: ${t.phaseTitle}`, 26, 58, 0.50, 'left', '#86efac');
+        const showPairs = (t.bracket || []).slice(0, 8);
+        for (let i = 0; i < showPairs.length; i++) {
+          const pr = showPairs[i];
+          const ry = 84 + i * 36;
+          const isMine = pr.a === t.myClub || pr.b === t.myClub;
+          octx.fillStyle = isMine ? 'rgba(113, 63, 18, 0.55)' : 'rgba(15, 23, 42, 0.45)';
+          octx.fillRect(24, ry, 308, 30);
+          octx.strokeStyle = isMine ? '#facc15' : 'rgba(148,163,184,0.35)';
+          octx.strokeRect(24, ry, 308, 30);
+          const scoreStr = pr.sa !== null ? `${pr.sa}-${pr.sb}` : 'vs';
+          drawGamePixelText(`${pr.a.slice(0, 11)} ${scoreStr} ${pr.b.slice(0, 11)}`, 178, ry + 8, 0.42, 'center', isMine ? '#fde047' : '#ffffff');
+        }
+      }
+
+      // Right column: Phase Strip, Next Matchup & Action Button
+      octx.fillStyle = 'rgba(6, 18, 14, 0.66)';
+      octx.fillRect(352, 48, 332, 342);
+      octx.strokeStyle = 'rgba(255,255,255,0.35)';
+      octx.strokeRect(352, 48, 332, 342);
+
+      drawGamePixelText('ruta al titulo', 518, 60, 0.52, 'center', '#93c5fd');
+      const roadSteps = ['grupos', '16avos', '8vos', '4tos', 'semi', 'final'];
+      drawGamePixelText(roadSteps.join(' - '), 518, 84, 0.42, 'center', '#cbd5e1');
+
+      octx.fillStyle = 'rgba(15, 23, 42, 0.65)';
+      octx.fillRect(364, 114, 308, 150);
+      octx.strokeStyle = t.status === 'champion' ? '#facc15' : (t.status === 'eliminated' ? '#ef4444' : '#22c55e');
+      octx.strokeRect(364, 114, 308, 150);
+
+      if (t.status === 'champion') {
+        drawGamePixelText('campeon del torneo!', 518, 134, 0.62, 'center', '#facc15');
+        drawGamePixelText(t.champion, 518, 174, 0.85, 'center', '#ffffff');
+        drawGamePixelText('victoria online completa', 518, 222, 0.48, 'center', '#86efac');
+      } else if (t.status === 'eliminated') {
+        drawGamePixelText('eliminado del torneo', 518, 134, 0.60, 'center', '#f87171');
+        drawGamePixelText(`fase: ${t.shortTitle}`, 518, 174, 0.50, 'center', '#ffffff');
+        drawGamePixelText(`campeon: ${t.champion}`, 518, 214, 0.52, 'center', '#facc15');
+      } else {
+        drawGamePixelText(`siguiente: ${t.phaseTitle}`, 518, 128, 0.48, 'center', '#86efac');
+        drawGamePixelText(`${t.myClub}`, 518, 162, 0.62, 'center', '#93c5fd');
+        drawGamePixelText('vs', 518, 186, 0.52, 'center', '#facc15');
+        drawGamePixelText(`${t.oppName}`, 518, 210, 0.62, 'center', '#f87171');
+        const remS = t.autoNextAt > now ? Math.ceil((t.autoNextAt - now) / 1000) : 0;
+        if (remS > 0) drawGamePixelText(`iniciando en ${remS}s...`, 518, 240, 0.44, 'center', '#fde047');
+      }
+
+      const humanOnlineCount = Math.max(1, state.roomPlayers.length);
+      drawGamePixelText(`jugadores activos: ${humanOnlineCount} (cpu reemplaza bajas)`, 518, 286, 0.42, 'center', '#cbd5e1');
+
+      if (t.status === 'champion' || t.status === 'eliminated') {
+        octx.fillStyle = 'rgba(20, 83, 45, 0.78)';
+        octx.fillRect(364, 344, 308, 36);
+        octx.strokeStyle = '#facc15';
+        octx.strokeRect(364, 344, 308, 36);
+        drawGamePixelText('volver al lobby', 518, 355, 0.60, 'center', '#ffffff');
+      } else if (state.role === 'host') {
+        octx.fillStyle = 'rgba(20, 83, 45, 0.78)';
+        octx.fillRect(364, 344, 308, 36);
+        octx.strokeStyle = '#22c55e';
+        octx.strokeRect(364, 344, 308, 36);
+        drawGamePixelText('siguiente partido', 518, 355, 0.60, 'center', '#ffffff');
+      } else {
+        octx.fillStyle = 'rgba(15, 23, 42, 0.72)';
+        octx.fillRect(364, 344, 308, 36);
+        octx.strokeStyle = '#38bdf8';
+        octx.strokeRect(364, 344, 308, 36);
+        drawGamePixelText('esperando al anfitrion...', 518, 356, 0.50, 'center', '#93c5fd');
+      }
+      octx.restore();
+      return;
+    }
+
+    if (rt.ja.name === 'titolo' && state.tournament && state.tournament.overlayOpen) {
+      if (state.role === 'host' && state.tournament.status === 'between' && state.tournament.autoNextAt > 0 && now >= state.tournament.autoNextAt) {
+        hostLaunchNextTournamentMatch();
+        return;
+      }
+      return;
     }
 
     if (rt.ja.name === 'titolo' && state.lobbyOpen) {
@@ -3841,7 +4464,7 @@
       octx.strokeStyle = '#facc15';
       octx.lineWidth = 2;
       octx.strokeRect(14, 10, 672, 32);
-      drawGamePixelText('online · sala multijugador v74', 24, 18, 0.68, 'left');
+      drawGamePixelText('online · sala multijugador v76', 24, 18, 0.68, 'left');
 
       const drawGamePixelBtn = (txt, x, y, w, h, borderCol, bgCol) => {
         octx.fillStyle = bgCol || 'rgba(10, 28, 22, 0.52)';
@@ -3923,27 +4546,29 @@
         const blink = ((now / 420) | 0) % 2 === 0;
         const nameEditing = state.editingField === 'name';
         const nameCursor = nameEditing && blink ? '_' : '';
-        drawGamePixelText('mi perfil y camara', 26, 86, 0.54, 'left', '#93c5fd');
+        drawGamePixelText('mi perfil y camara', 26, 83, 0.50, 'left', '#93c5fd');
         drawGamePixelBtn(
           `nombre: ${state.playerName}${nameCursor}`,
-          24, 102, 302, 24,
+          24, 98, 302, 20,
           nameEditing ? '#facc15' : null,
           nameEditing ? 'rgba(113, 63, 18, 0.65)' : null
         );
-        drawGamePixelBtn(`mi camara: ${state.camMode}`, 24, 130, 302, 24, '#38bdf8');
+        drawGamePixelBtn(`mi camara: ${state.camMode}`, 24, 121, 302, 20, '#38bdf8');
 
         const guestLocked = Boolean(state.roomCode && state.role === 'guest');
-        drawGamePixelText(guestLocked ? 'reglas (anfitrion)' : 'reglas de partida', 26, 160, 0.54, 'left', guestLocked ? '#94a3b8' : '#86efac');
+        drawGamePixelText(guestLocked ? 'reglas (anfitrion)' : 'reglas de partida', 26, 147, 0.50, 'left', guestLocked ? '#94a3b8' : '#86efac');
         const rBorder = guestLocked ? 'rgba(148,163,184,0.35)' : null;
         const rBg = guestLocked ? 'rgba(15,23,42,0.35)' : null;
         const multiLbl = state.teamControl === 'closest' ? 'cercano' : state.teamControl;
-        drawGamePixelBtn(`equipos: ${state.p1Count} vs ${state.p2Count} (max 5v5)`, 24, 174, 302, 22, rBorder, rBg);
-        drawGamePixelBtn(PITCH_PRESETS[state.pitchIdx].label.replace(':', ': '), 24, 199, 302, 22, rBorder, rBg);
-        drawGamePixelBtn(`escala: ${state.propScale ? 'proporcional' : 'solo ancho'}`, 24, 224, 302, 22, state.propScale ? '#facc15' : rBorder, rBg);
-        drawGamePixelBtn(getMatchEndPreset().label, 24, 249, 302, 22, getMatchEndPreset().id !== 't90' ? '#facc15' : rBorder, rBg);
-        drawGamePixelBtn(`rondas: ${state.roundsTarget}`, 24, 274, 302, 22, rBorder, rBg);
-        drawGamePixelBtn(`bots si faltan/salen: ${state.allowBots ? 'si' : 'no'}`, 24, 299, 302, 22, rBorder, rBg);
-        drawGamePixelBtn(`multi: ${multiLbl}`, 24, 324, 302, 22, rBorder, rBg);
+        const tPreset = getTournamentPreset();
+        drawGamePixelBtn(`equipos: ${state.p1Count} vs ${state.p2Count} (max 5v5)`, 24, 162, 302, 20, rBorder, rBg);
+        drawGamePixelBtn(PITCH_PRESETS[state.pitchIdx].label.replace(':', ': '), 24, 185, 302, 20, rBorder, rBg);
+        drawGamePixelBtn(`escala: ${state.propScale ? 'proporcional' : 'solo ancho'}`, 24, 208, 302, 20, state.propScale ? '#facc15' : rBorder, rBg);
+        drawGamePixelBtn(getMatchEndPreset().label, 24, 231, 302, 20, getMatchEndPreset().id !== 't90' ? '#facc15' : rBorder, rBg);
+        drawGamePixelBtn(tPreset.label, 24, 254, 302, 20, tPreset.id !== 'off' ? '#facc15' : rBorder, rBg);
+        drawGamePixelBtn(`rondas: ${state.roundsTarget}`, 24, 277, 302, 20, rBorder, rBg);
+        drawGamePixelBtn(`bots si faltan/salen: ${state.allowBots ? 'si' : 'no'}`, 24, 300, 302, 20, rBorder, rBg);
+        drawGamePixelBtn(`multi: ${multiLbl}`, 24, 323, 302, 20, rBorder, rBg);
       }
 
       // Right panel: Rooms (translucent)
@@ -4088,7 +4713,7 @@
         const redLbl = redPlayers.join(',') || (state.allowBots ? 'bots' : '...');
         drawGamePixelText(`${blueLbl} vs ${redLbl}`.slice(0, 34), 514, 270, 0.50, 'center', '#facc15');
         drawGamePixelText(`${state.p1Count} vs ${state.p2Count} - ${PITCH_PRESETS[state.pitchIdx].label.replace(':', ': ')} - ${state.propScale ? 'prop' : 'ancho'}`, 514, 296, 0.45, 'center', '#fff');
-        drawGamePixelText(`rondas: ${state.roundsTarget} - ${getMatchEndPreset().short} - bots: ${state.allowBots ? 'si' : 'no'}`, 514, 320, 0.45, 'center', '#86efac');
+        drawGamePixelText(`rondas: ${state.roundsTarget} - ${getMatchEndPreset().short} - ${getTournamentPreset().id === 'off' ? 'partido' : getTournamentPreset().short}`, 514, 320, 0.44, 'center', '#86efac');
       }
 
       if (state.statusMsg) {
@@ -4577,7 +5202,7 @@
 
       // Compact graphical icon button to manually switch teammate (no long text)
       if (hasTeammateBotsForMe()) {
-        const myTeamIdxHud = (state.mode === 'online' && state.role === 'guest') ? 1 : 0;
+        const myTeamIdxHud = state.mode === 'online' ? state.myTeam : 0;
         const myBodiesHud = getTeamBodies(myTeamIdxHud);
         const curBodyHud = getActivePlayerBody(myTeamIdxHud);
         const curNum = Math.max(1, myBodiesHud.indexOf(curBodyHud) + 1);
@@ -4617,6 +5242,66 @@
           }
         }
       }
+      // Upgraded persistent Round / Tournament Phase Scoreboard Badge under center clock
+      const lwBadge = (rt && rt.O) ? rt.O : 700;
+      const tourActive = Boolean(state.mode === 'online' && state.tournament && state.tournament.active);
+      let topBadgeTxt = '';
+      if (tourActive) {
+        topBadgeTxt = state.tournament.shortTitle;
+        if (state.roundsTarget > 1) topBadgeTxt += ` · R${state.currentRound}/${state.roundsTarget}`;
+      } else if (state.roundsTarget > 1) {
+        topBadgeTxt = `RONDA ${state.currentRound} DE ${state.roundsTarget} · ${state.round0} - ${state.round1}`;
+      }
+      if (topBadgeTxt) {
+        octx.save();
+        octx.font = '900 10.5px system-ui, sans-serif';
+        const bw = Math.max(128, octx.measureText(topBadgeTxt).width + 20);
+        const bx = lwBadge / 2 - bw / 2;
+        const by = 40;
+        octx.fillStyle = tourActive ? 'rgba(113, 63, 18, 0.88)' : 'rgba(6, 24, 18, 0.85)';
+        octx.strokeStyle = '#facc15';
+        octx.lineWidth = 1.5;
+        octx.beginPath();
+        octx.roundRect ? octx.roundRect(bx, by, bw, 18, 4) : octx.rect(bx, by, bw, 18);
+        octx.fill();
+        octx.stroke();
+        octx.fillStyle = '#fde047';
+        octx.textAlign = 'center';
+        octx.textBaseline = 'middle';
+        octx.fillText(topBadgeTxt, lwBadge / 2, by + 9.5);
+        octx.restore();
+      }
+
+      // Representative Superimposed Phase Intro Overlay Banner on start of Tournament Match
+      const bannerElapsed = now - (state.partitaEnteredAt || 0);
+      if (tourActive && state.partitaEnteredAt > 0 && bannerElapsed >= 0 && bannerElapsed < 3400) {
+        const alpha = bannerElapsed > 2700 ? Math.max(0, 1 - (bannerElapsed - 2700) / 700) : 1;
+        const t = state.tournament;
+        octx.save();
+        octx.globalAlpha = alpha;
+        const bW = Math.min(460, lwBadge - 36);
+        const bX = lwBadge / 2 - bW / 2;
+        const bY = 66;
+        octx.fillStyle = 'rgba(6, 22, 16, 0.90)';
+        octx.strokeStyle = '#facc15';
+        octx.lineWidth = 2.5;
+        octx.fillRect(bX, bY, bW, 64);
+        octx.strokeRect(bX, bY, bW, 64);
+        octx.fillStyle = 'rgba(250, 204, 21, 0.16)';
+        octx.fillRect(bX + 2, bY + 2, bW - 4, 18);
+        octx.textAlign = 'center';
+        octx.textBaseline = 'middle';
+        octx.fillStyle = '#86efac';
+        octx.font = '800 10px system-ui, sans-serif';
+        octx.fillText('🏆 TORNEO ONLINE · COPA DEL MUNDO', lwBadge / 2, bY + 11);
+        octx.fillStyle = '#facc15';
+        octx.font = '900 17px system-ui, sans-serif';
+        octx.fillText(t.phaseTitle, lwBadge / 2, bY + 34);
+        octx.fillStyle = '#ffffff';
+        octx.font = '800 11px system-ui, sans-serif';
+        octx.fillText(`${t.myClub}  VS  ${t.oppName} · ${state.p1Count}V${state.p2Count} · ${getMatchEndPreset().short.toUpperCase()}`, lwBadge / 2, bY + 53);
+        octx.restore();
+      }
     }
 
     if (state.mode === 'online' && !state.lobbyOpen) {
@@ -4639,7 +5324,9 @@
       octx.font = '900 12px system-ui, sans-serif';
       const tw = Math.max(190, octx.measureText(state.toastText).width + 28);
       const tx = lwT / 2 - tw / 2;
-      const ty = 44;
+      const hasBadge = (rt.ja.name === 'partita') && ((state.mode === 'online' && state.tournament && state.tournament.active) || state.roundsTarget > 1);
+      const hasIntroBanner = (rt.ja.name === 'partita') && (state.mode === 'online' && state.tournament && state.tournament.active) && state.partitaEnteredAt > 0 && (now - state.partitaEnteredAt) < 3400;
+      const ty = hasIntroBanner ? 136 : (hasBadge ? 61 : 44);
       octx.fillStyle = isAlert ? 'rgba(127, 29, 29, 0.92)' : 'rgba(6, 30, 20, 0.9)';
       octx.strokeStyle = isAlert ? '#f87171' : '#facc15';
       octx.lineWidth = 2;
