@@ -2353,6 +2353,7 @@
     // Prevent Construct 2 goal slow-motion (rt.Je < 1) from getting stuck across online rounds
     if (rt.ja.name === 'partita') {
       if (typeof rt.Je === 'number' && rt.Je < 0.99) {
+        const now = performance.now();
         if (!state._slowMoStartedAt) state._slowMoStartedAt = now;
         const enteredRecently = state.partitaEnteredAt && (now - state.partitaEnteredAt < 1200);
         const stuckTooLong = !state.goalActive && (now - state._slowMoStartedAt > 1800);
@@ -4173,6 +4174,7 @@
     // Prevent Construct 2 goal slow-motion (rt.Je < 1) from getting stuck across online rounds
     if (rt.ja.name === 'partita') {
       if (typeof rt.Je === 'number' && rt.Je < 0.99) {
+        const now = performance.now();
         if (!state._slowMoStartedAt) state._slowMoStartedAt = now;
         const enteredRecently = state.partitaEnteredAt && (now - state.partitaEnteredAt < 1200);
         const stuckTooLong = !state.goalActive && (now - state._slowMoStartedAt > 1800);
@@ -4778,6 +4780,7 @@
     // Prevent Construct 2 goal slow-motion (rt.Je < 1) from getting stuck across online rounds
     if (rt.ja.name === 'partita') {
       if (typeof rt.Je === 'number' && rt.Je < 0.99) {
+        const now = performance.now();
         if (!state._slowMoStartedAt) state._slowMoStartedAt = now;
         const enteredRecently = state.partitaEnteredAt && (now - state.partitaEnteredAt < 1200);
         const stuckTooLong = !state.goalActive && (now - state._slowMoStartedAt > 1800);
