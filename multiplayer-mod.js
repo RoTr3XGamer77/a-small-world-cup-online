@@ -563,7 +563,10 @@
 
   function goToLayout(name) {
     const rt = ensureRuntime();
-    if (!rt || !rt.ja || rt.ja.name === name) {
+    if (!rt) return;
+    rt.Je = 1;
+    state._slowMoStartedAt = 0;
+    if (!rt.ja || rt.ja.name === name) {
       state.pendingLayout = null;
       return;
     }
@@ -1114,15 +1117,24 @@
 
         const distBall = Math.hypot(ball.x - bot.x, ball.y - bot.y);
         const ballInDanger = teamIdx === 0 ? (ball.x < W * 0.35) : (ball.x > W * 0.65);
+        const onAttackSide = teamIdx === 0 ? (bot.x < ball.x - 6) : (bot.x > ball.x + 6);
         let tx = ball.x;
         let ty = ball.y - 16;
         let power = 5.8;
 
-        if (distBall < 145) {
-          const toGoalAngle = Math.atan2(((210 + extraH) - ball.y), (oppGoalX - ball.x));
-          tx = ball.x - Math.cos(toGoalAngle) * 14;
-          ty = ball.y - Math.sin(toGoalAngle) * 14 - 8;
-          power = clamp(5.8 + (distBall / 145) * 2.8, 5.4, 8.6);
+        if (distBall < 175) {
+          const toGoalAngle = Math.atan2(((265 + extraH) - ball.y), (oppGoalX - ball.x));
+          if (onAttackSide) {
+            // Drive straight through the ball toward the opponent's goal
+            tx = ball.x + Math.cos(toGoalAngle) * 18;
+            ty = ball.y + Math.sin(toGoalAngle) * 18 - 6;
+            power = clamp(6.0 + (1 - distBall / 175) * 2.8, 5.6, 8.8);
+          } else {
+            // Arc over/around the ball to get behind it on the attacking side
+            tx = ball.x - dir * 34;
+            ty = Math.max(120 + extraH, ball.y - 42);
+            power = clamp(5.0 + (distBall / 175) * 2.2, 4.8, 7.4);
+          }
         } else if (i === 0 || (ballInDanger && i === bodies.length - 1)) {
           // Independent goalkeeper / defender guards own goal area without jumping into crossbar
           tx = ownGoalX + dir * 28;
@@ -1134,11 +1146,10 @@
           }
           power = clamp(4.2 + Math.hypot(tx - bot.x, ty - bot.y) / 140, 4.0, 6.8);
         } else {
-          // Independent attacker / midfielder lanes spread across pitch
-          const roleFrac = (i % 2 === 1) ? 0.52 : 0.34;
-          tx = clamp(ball.x * 0.65 + (teamIdx === 0 ? oppGoalX : ownGoalX) * 0.15 + dir * (W * 0.08 * (roleFrac - 0.4)), 95, W - 95);
-          ty = clamp(ball.y - 20 + (i % 2 === 0 ? -18 : 14), 140 + extraH, 315 + extraH);
-          power = clamp(4.4 + Math.hypot(tx - bot.x, ty - bot.y) / 135, 4.2, 7.6);
+          // Chase ball from the attacking side so teammate always pushes toward opponent goal
+          tx = clamp(ball.x - dir * 26, 95, W - 95);
+          ty = clamp(ball.y - 18 + (i % 2 === 0 ? -12 : 10), 140 + extraH, 315 + extraH);
+          power = clamp(4.8 + Math.hypot(tx - bot.x, ty - bot.y) / 135, 4.4, 7.8);
         }
 
         const dx = tx - bot.x;
@@ -1202,11 +1213,28 @@
         if (dGoal < 30 && cpu.y >= 295 + extraH) continue;
         power = clamp(minPow + (dGoal / 240) * (maxPow - minPow) * 0.7, minPow, maxPow);
       } else {
-        const laneShift = cpus.length > 1 ? ((i % 2 === 1 ? -1 : 1) * 22) : 0;
-        targetX = ball.x + (ball.x < cpu.x ? 12 : 28) + laneShift;
-        targetY = ball.y - 16;
-        const dist = Math.hypot(targetX - cpu.x, targetY - cpu.y);
-        power = clamp(minPow + (dist / 220) * (maxPow - minPow), minPow, maxPow);
+        const laneShift = cpus.length > 1 ? ((i % 2 === 1 ? -1 : 1) * 18) : 0;
+        const distToBall = Math.hypot(ball.x - cpu.x, ball.y - cpu.y);
+        const oppGoalX = 24;
+        const oppGoalY = 265 + extraH;
+        const cpuOnAttackSide = cpu.x > ball.x + 6;
+        if (distToBall < 175 && cpuOnAttackSide) {
+          // Original-style goal-seeking shot: drive through the ball toward the left goal
+          const shotAng = Math.atan2(oppGoalY - ball.y, oppGoalX - ball.x);
+          targetX = ball.x + Math.cos(shotAng) * 20;
+          targetY = ball.y + Math.sin(shotAng) * 20 - 8;
+          power = clamp(minPow + (1 - distToBall / 175) * (maxPow - minPow), minPow, maxPow);
+        } else if (!cpuOnAttackSide && distToBall < 160) {
+          // Arc over the ball to get back behind it on the right (attacking) side
+          targetX = ball.x + 34 + laneShift;
+          targetY = Math.max(120 + extraH, ball.y - 42);
+          power = clamp(minPow + 0.8, minPow, maxPow);
+        } else {
+          targetX = ball.x + 26 + laneShift;
+          targetY = ball.y - 16;
+          const dist = Math.hypot(targetX - cpu.x, targetY - cpu.y);
+          power = clamp(minPow + (dist / 220) * (maxPow - minPow), minPow, maxPow);
+        }
       }
       const dx = targetX - cpu.x;
       const dy = targetY - cpu.y;
@@ -1608,7 +1636,9 @@
     panelBg: 'images/scuritore.png',
     playBtn: 'images/title_playbtn-sheet0.png',
     arenaBg: 'images/bg_arena_3d.jpg',
-    perfilBg: 'images/bg_perfil_3d.jpg'
+    perfilBg: 'images/bg_perfil_3d.jpg',
+    smallCup: 'images/smallcup-sheet0.png',
+    winBg: 'images/win-sheet0.png'
   };
   for (const k in previewSprites) {
     const img = new Image();
@@ -2319,6 +2349,24 @@
     if (!e.target || e.target.id !== 'c2canvas') return;
     const rt = ensureRuntime();
     if (!rt || !rt.ja) return;
+
+    // Prevent Construct 2 goal slow-motion (rt.Je < 1) from getting stuck across online rounds
+    if (rt.ja.name === 'partita') {
+      if (typeof rt.Je === 'number' && rt.Je < 0.99) {
+        if (!state._slowMoStartedAt) state._slowMoStartedAt = now;
+        const enteredRecently = state.partitaEnteredAt && (now - state.partitaEnteredAt < 1200);
+        const stuckTooLong = !state.goalActive && (now - state._slowMoStartedAt > 1800);
+        if (enteredRecently || stuckTooLong) {
+          rt.Je = 1;
+          state._slowMoStartedAt = 0;
+        }
+      } else {
+        state._slowMoStartedAt = 0;
+      }
+    } else if (typeof rt.Je === 'number' && rt.Je !== 1) {
+      rt.Je = 1;
+      state._slowMoStartedAt = 0;
+    }
     if (rt.ja.name === 'titolo') {
       handleMenuIntercept(e);
       return;
@@ -4121,6 +4169,24 @@
   window.__SWC_PRE_TICK__ = function (now) {
     const rt = ensureRuntime();
     if (!rt || !rt.ja) return;
+
+    // Prevent Construct 2 goal slow-motion (rt.Je < 1) from getting stuck across online rounds
+    if (rt.ja.name === 'partita') {
+      if (typeof rt.Je === 'number' && rt.Je < 0.99) {
+        if (!state._slowMoStartedAt) state._slowMoStartedAt = now;
+        const enteredRecently = state.partitaEnteredAt && (now - state.partitaEnteredAt < 1200);
+        const stuckTooLong = !state.goalActive && (now - state._slowMoStartedAt > 1800);
+        if (enteredRecently || stuckTooLong) {
+          rt.Je = 1;
+          state._slowMoStartedAt = 0;
+        }
+      } else {
+        state._slowMoStartedAt = 0;
+      }
+    } else if (typeof rt.Je === 'number' && rt.Je !== 1) {
+      rt.Je = 1;
+      state._slowMoStartedAt = 0;
+    }
     // Never allow Construct 2 to transition away from titolo while the Online Hub is open
     if (state.lobbyOpen && rt.ja.name !== 'titolo' && state.layouts['titolo']) {
       rt.Mf = state.layouts['titolo'];
@@ -4444,6 +4510,8 @@
               setVar('score1', 0);
               setVar('tempo', 0);
               setVar('tempoRecupero', 0);
+              if (state.rt) state.rt.Je = 1;
+              state._slowMoStartedAt = 0;
               state.lastScore0 = 0;
               state.lastScore1 = 0;
               state.lastBallUid = 0;
@@ -4654,24 +4722,41 @@
     octx.lineWidth = 3;
     octx.strokeRect(145, 68, 410, 262);
 
-    // Golden Cup Icon
+    // Golden Retro World Cup Trophy (real sprite + arcade pedestal)
     octx.save();
-    octx.translate(350, 142);
-    octx.scale(1.3, 1.3);
-    octx.fillStyle = '#0f172a';
-    octx.fillRect(-16, 18, 32, 10);
-    octx.fillStyle = '#b45309';
-    octx.fillRect(-6, 5, 12, 13);
-    octx.fillStyle = '#facc15';
+    octx.translate(350, 134);
+    const celGlow = octx.createRadialGradient(0, -10, 4, 0, -10, 56);
+    celGlow.addColorStop(0, 'rgba(250, 204, 21, 0.42)');
+    celGlow.addColorStop(1, 'rgba(250, 204, 21, 0)');
+    octx.fillStyle = celGlow;
     octx.beginPath();
-    octx.moveTo(-18, -28);
-    octx.lineTo(18, -28);
-    octx.lineTo(11, 5);
-    octx.lineTo(-11, 5);
-    octx.closePath();
+    octx.arc(0, -10, 56, 0, Math.PI * 2);
     octx.fill();
-    octx.fillStyle = '#fef08a';
-    octx.fillRect(-10, -24, 5, 24);
+    // Retro arcade pedestal
+    octx.fillStyle = '#0f172a';
+    octx.fillRect(-26, 22, 52, 12);
+    octx.strokeStyle = c.cupColor || '#facc15';
+    octx.lineWidth = 2;
+    octx.strokeRect(-26, 22, 52, 12);
+    octx.fillStyle = '#16a34a';
+    octx.fillRect(-20, 17, 40, 5);
+    if (previewImgs.smallCup && previewImgs.smallCup.complete && previewImgs.smallCup.naturalWidth) {
+      octx.imageSmoothingEnabled = false;
+      octx.drawImage(previewImgs.smallCup, -24, -42, 48, 62);
+    } else {
+      octx.fillStyle = '#b45309';
+      octx.fillRect(-7, 4, 14, 13);
+      octx.fillStyle = '#facc15';
+      octx.beginPath();
+      octx.moveTo(-20, -32);
+      octx.lineTo(20, -32);
+      octx.lineTo(12, 4);
+      octx.lineTo(-12, 4);
+      octx.closePath();
+      octx.fill();
+      octx.fillStyle = '#fef08a';
+      octx.fillRect(-11, -28, 5, 26);
+    }
     octx.restore();
 
     drawGamePixelText(c.sub || 'campeon!', 350, 184, 0.72, 'center', c.cupColor || '#facc15');
@@ -4689,6 +4774,24 @@
     octx.imageSmoothingEnabled = false;
     octx.clearRect(0, 0, overlay.width, overlay.height);
     if (!rt || !rt.ja) return;
+
+    // Prevent Construct 2 goal slow-motion (rt.Je < 1) from getting stuck across online rounds
+    if (rt.ja.name === 'partita') {
+      if (typeof rt.Je === 'number' && rt.Je < 0.99) {
+        if (!state._slowMoStartedAt) state._slowMoStartedAt = now;
+        const enteredRecently = state.partitaEnteredAt && (now - state.partitaEnteredAt < 1200);
+        const stuckTooLong = !state.goalActive && (now - state._slowMoStartedAt > 1800);
+        if (enteredRecently || stuckTooLong) {
+          rt.Je = 1;
+          state._slowMoStartedAt = 0;
+        }
+      } else {
+        state._slowMoStartedAt = 0;
+      }
+    } else if (typeof rt.Je === 'number' && rt.Je !== 1) {
+      rt.Je = 1;
+      state._slowMoStartedAt = 0;
+    }
 
     // Detect if Host or Guest exited an active online match back to titolo
     if (rt.ja.name === 'partita') {
@@ -4850,15 +4953,18 @@
       octx.scale(lw / 700, lh / 400);
       octx.imageSmoothingEnabled = false;
       const isPerfil = state.hubTab === 'perfil';
+      const isTorneo = state.hubTab === 'torneo';
       const pxBg = isPerfil
         ? getPixelatedBg('perfil', previewImgs.perfilBg, 175, 100)
-        : getPixelatedBg('arena', previewImgs.arenaBg, 175, 100);
+        : (isTorneo && previewImgs.winBg && previewImgs.winBg.complete && previewImgs.winBg.naturalWidth
+          ? getPixelatedBg('torneo', previewImgs.winBg, 175, 100)
+          : getPixelatedBg('arena', previewImgs.arenaBg, 175, 100));
       if (pxBg) {
         octx.drawImage(pxBg, 0, 0, 700, 400);
       } else if (previewImgs.panelBg && previewImgs.panelBg.complete && previewImgs.panelBg.naturalWidth) {
         octx.drawImage(previewImgs.panelBg, 0, 0, 700, 400);
       }
-      octx.fillStyle = isPerfil ? 'rgba(10, 14, 28, 0.48)' : 'rgba(6, 18, 14, 0.48)';
+      octx.fillStyle = isPerfil ? 'rgba(10, 14, 28, 0.48)' : (isTorneo ? 'rgba(6, 14, 20, 0.56)' : 'rgba(6, 18, 14, 0.48)');
       octx.fillRect(0, 0, 700, 400);
 
       const drawGamePixelBtn = (txt, x, y, w, h, borderCol, bgCol, txtCol, swatchRgb) => {
@@ -4890,71 +4996,56 @@
         octx.save();
         octx.translate(cx, cy);
         octx.scale(scale, scale);
-        const glow = 0.25 + 0.12 * Math.sin((pulse || 0) / 300);
-        const grad = octx.createRadialGradient(0, -14, 4, 0, -14, 46);
-        grad.addColorStop(0, `rgba(250, 204, 21, ${glow + 0.2})`);
+        const glow = 0.28 + 0.14 * Math.sin((pulse || 0) / 300);
+        const grad = octx.createRadialGradient(0, -14, 4, 0, -14, 52);
+        grad.addColorStop(0, `rgba(250, 204, 21, ${glow + 0.22})`);
         grad.addColorStop(1, 'rgba(250, 204, 21, 0)');
         octx.fillStyle = grad;
         octx.beginPath();
-        octx.arc(0, -14, 46, 0, Math.PI * 2);
+        octx.arc(0, -14, 52, 0, Math.PI * 2);
         octx.fill();
+
+        // Retro laurel arcs around trophy
+        octx.strokeStyle = accentCol || '#facc15';
+        octx.lineWidth = 2;
+        octx.beginPath();
+        octx.arc(0, -12, 31, Math.PI * 0.72, Math.PI * 1.25);
+        octx.stroke();
+        octx.beginPath();
+        octx.arc(0, -12, 31, -Math.PI * 0.25, Math.PI * 0.28);
+        octx.stroke();
 
         // Pedestal base
         octx.fillStyle = '#0f172a';
-        octx.fillRect(-20, 24, 40, 12);
+        octx.fillRect(-22, 24, 44, 12);
         octx.fillStyle = accentCol || '#16a34a';
-        octx.fillRect(-16, 18, 32, 6);
+        octx.fillRect(-17, 18, 34, 6);
         octx.strokeStyle = '#facc15';
         octx.lineWidth = 2;
-        octx.strokeRect(-20, 24, 40, 12);
-
-        // Stem + Cup body (faceted 3D gold shading)
-        octx.fillStyle = '#ca8a04';
-        octx.fillRect(-8, 6, 16, 12);
-        octx.fillStyle = '#facc15';
-        octx.fillRect(-5, 6, 8, 12);
-
-        // Upper bowl + handles
-        octx.strokeStyle = '#facc15';
-        octx.lineWidth = 3;
-        octx.beginPath();
-        octx.arc(-18, -18, 9, Math.PI * 0.5, Math.PI * 1.5);
-        octx.stroke();
-        octx.beginPath();
-        octx.arc(18, -18, 9, -Math.PI * 0.5, Math.PI * 0.5);
-        octx.stroke();
-
-        octx.fillStyle = '#b45309';
-        octx.beginPath();
-        octx.moveTo(-20, -34);
-        octx.lineTo(20, -34);
-        octx.lineTo(13, 6);
-        octx.lineTo(-13, 6);
-        octx.closePath();
-        octx.fill();
-
-        octx.fillStyle = '#facc15';
-        octx.beginPath();
-        octx.moveTo(-18, -34);
-        octx.lineTo(10, -34);
-        octx.lineTo(5, 6);
-        octx.lineTo(-12, 6);
-        octx.closePath();
-        octx.fill();
-
-        // Highlight stripe
+        octx.strokeRect(-22, 24, 44, 12);
         octx.fillStyle = '#fef08a';
-        octx.fillRect(-11, -30, 5, 30);
+        octx.fillRect(-8, 28, 16, 4);
 
-        // Top globe sphere
-        octx.fillStyle = '#eab308';
-        octx.beginPath();
-        octx.arc(0, -40, 11, 0, Math.PI * 2);
-        octx.fill();
-        octx.fillStyle = '#fef9c3';
-        octx.beginPath();
-        octx.arc(-3, -43, 4, 0, Math.PI * 2);
-        octx.fill();
+        if (previewImgs.smallCup && previewImgs.smallCup.complete && previewImgs.smallCup.naturalWidth) {
+          octx.imageSmoothingEnabled = false;
+          octx.drawImage(previewImgs.smallCup, -21, -40, 42, 59);
+        } else {
+          // Fallback geometric gold cup
+          octx.fillStyle = '#ca8a04';
+          octx.fillRect(-8, 6, 16, 12);
+          octx.fillStyle = '#facc15';
+          octx.fillRect(-5, 6, 8, 12);
+          octx.fillStyle = '#b45309';
+          octx.beginPath();
+          octx.moveTo(-20, -34);
+          octx.lineTo(20, -34);
+          octx.lineTo(13, 6);
+          octx.lineTo(-13, 6);
+          octx.closePath();
+          octx.fill();
+          octx.fillStyle = '#fef08a';
+          octx.fillRect(-11, -30, 5, 30);
+        }
         octx.restore();
       };
 
@@ -5361,10 +5452,30 @@
         octx.strokeRect(16, 80, 668, 274);
 
         // Left Spotlight Preview Box
-        octx.fillStyle = 'rgba(10, 18, 34, 0.82)';
+        octx.fillStyle = 'rgba(10, 18, 34, 0.84)';
         octx.fillRect(26, 90, 230, 192);
+        // Subtle vertical stadium spotlight beam
+        const pBeam = octx.createLinearGradient(141, 90, 141, 265);
+        pBeam.addColorStop(0, 'rgba(250, 204, 21, 0.14)');
+        pBeam.addColorStop(1, 'rgba(56, 189, 248, 0.03)');
+        octx.fillStyle = pBeam;
+        octx.beginPath();
+        octx.moveTo(96, 90);
+        octx.lineTo(186, 90);
+        octx.lineTo(222, 265);
+        octx.lineTo(60, 265);
+        octx.closePath();
+        octx.fill();
         octx.strokeStyle = '#facc15';
+        octx.lineWidth = 2;
         octx.strokeRect(26, 90, 230, 192);
+        // Retro golden corner brackets + player card header
+        octx.fillStyle = '#facc15';
+        octx.fillRect(26, 90, 12, 3); octx.fillRect(26, 90, 3, 12);
+        octx.fillRect(244, 90, 12, 3); octx.fillRect(253, 90, 3, 12);
+        octx.fillRect(26, 279, 12, 3); octx.fillRect(26, 270, 3, 12);
+        octx.fillRect(244, 279, 12, 3); octx.fillRect(253, 270, 3, 12);
+        drawGamePixelText(`ficha · ${skin.label}`, 141, 98, 0.42, 'center', '#fde047');
 
         const cx = 141;
         const bobY = Math.sin(now / 260) * 2;
