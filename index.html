@@ -14,7 +14,40 @@
 
 	<meta charset="UTF-8" />
 	<meta http-equiv="X-UA-Compatible" content="IE=edge,chrome=1" />
+	<meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+	<meta http-equiv="Pragma" content="no-cache" />
+	<meta http-equiv="Expires" content="0" />
 	<title>A Small World Cup: Online Edition</title>
+	<script>
+		window.__SWC_BUILD__ = 78;
+		(function () {
+			try {
+				if (navigator.serviceWorker && navigator.serviceWorker.getRegistrations) {
+					navigator.serviceWorker.getRegistrations().then(function (regs) {
+						regs.forEach(function (r) { r.unregister(); });
+					});
+				}
+				if (window.caches && window.caches.keys) {
+					window.caches.keys().then(function (keys) {
+						keys.forEach(function (k) { window.caches.delete(k); });
+					});
+				}
+			} catch (_) { }
+			try {
+				fetch('version.json?_=' + Date.now(), { cache: 'no-store' })
+					.then(function (r) { return r.ok ? r.json() : null; })
+					.then(function (d) {
+						if (!d || !d.v || Number(d.v) <= window.__SWC_BUILD__) return;
+						var key = 'swc_build_' + d.v;
+						if (sessionStorage.getItem(key)) return;
+						sessionStorage.setItem(key, '1');
+						var params = new URLSearchParams(location.search);
+						params.set('v', String(d.v));
+						location.replace(location.pathname + '?' + params.toString() + location.hash);
+					}).catch(function () { });
+			} catch (_) { }
+		})();
+	</script>
 
 	<!-- Standardised web app manifest -->
 	<link rel="manifest" href="appmanifest.json" />
@@ -118,7 +151,7 @@
 	</script>
 	<script src="c2runtime.js"></script>
 	<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js" defer></script>
-	<script src="multiplayer-mod.js?v=77"></script>
+	<script src="multiplayer-mod.js?v=78"></script>
 
 	<script>
 		// Start the Construct 2 project running on window load.

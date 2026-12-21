@@ -1859,6 +1859,10 @@
     if (state.hubTab === 'sala') {
       if (!state.roomCode) {
         if (pt.x >= 28 && pt.x <= 330) {
+          if (pt.y >= 90 && pt.y <= 138) {
+            state.hubTab = 'partido';
+            return;
+          }
           if (pt.y >= 150 && pt.y <= 182) {
             state.isPublicRoom = !state.isPublicRoom;
             return;
@@ -1896,7 +1900,16 @@
             return;
           }
         }
-        // Public rooms list (right panel: x 352..682, y 114..334)
+        // Refresh button (x: 568..676, y: 86..108) + Public rooms list (x 352..682, y 114..334)
+        if (pt.x >= 568 && pt.x <= 676 && pt.y >= 84 && pt.y <= 110) {
+          if (state.netKind === 'p2p') {
+            fetchFirebaseRooms();
+          } else {
+            connectWs(() => sendNet({ type: 'list_rooms' }));
+          }
+          setStatusMsg('actualizando salas...');
+          return;
+        }
         if (pt.x >= 352 && pt.x <= 682) {
           const listStartY = 114;
           const rowH = 44;
@@ -4759,14 +4772,29 @@
       octx.fillStyle = isPerfil ? 'rgba(10, 14, 28, 0.48)' : 'rgba(6, 18, 14, 0.48)';
       octx.fillRect(0, 0, 700, 400);
 
-      const drawGamePixelBtn = (txt, x, y, w, h, borderCol, bgCol, txtCol) => {
-        octx.fillStyle = bgCol || 'rgba(10, 26, 22, 0.72)';
+      const drawGamePixelBtn = (txt, x, y, w, h, borderCol, bgCol, txtCol, swatchRgb) => {
+        octx.fillStyle = 'rgba(0,0,0,0.45)';
+        octx.fillRect(x + 2, y + 3, w, h);
+        octx.fillStyle = bgCol || 'rgba(10, 26, 22, 0.78)';
         octx.fillRect(x, y, w, h);
+        // Retro arcade top bevel highlight & bottom lip shadow
+        octx.fillStyle = 'rgba(255,255,255,0.12)';
+        octx.fillRect(x + 1, y + 1, w - 2, Math.max(3, Math.round(h * 0.22)));
+        octx.fillStyle = 'rgba(0,0,0,0.22)';
+        octx.fillRect(x + 1, y + h - 4, w - 2, 3);
         octx.strokeStyle = borderCol || 'rgba(255,255,255,0.55)';
         octx.lineWidth = 1.8;
         octx.strokeRect(x, y, w, h);
+        if (swatchRgb) {
+          octx.fillStyle = `rgb(${swatchRgb[0]},${swatchRgb[1]},${swatchRgb[2]})`;
+          octx.fillRect(x + 10, y + Math.round((h - 14) / 2), 14, 14);
+          octx.strokeStyle = '#ffffff';
+          octx.lineWidth = 1;
+          octx.strokeRect(x + 10, y + Math.round((h - 14) / 2), 14, 14);
+        }
         const sc = txt.length > 26 ? 0.46 : txt.length > 20 ? 0.52 : txt.length > 14 ? 0.58 : 0.66;
-        drawGamePixelText(txt, x + w / 2, y + (h - 18 * sc) / 2, sc, 'center', txtCol || '#ffffff');
+        const txtCx = swatchRgb ? x + (w + 18) / 2 : x + w / 2;
+        drawGamePixelText(txt, txtCx, y + (h - 18 * sc) / 2, sc, 'center', txtCol || '#ffffff');
       };
 
       const drawRetro3DTrophy = (cx, cy, scale, accentCol, pulse) => {
@@ -4866,18 +4894,18 @@
 
       const drawPitchScalePreview = (bx, by, bw, bh) => {
         octx.save();
-        octx.fillStyle = 'rgba(8, 22, 16, 0.82)';
+        octx.fillStyle = 'rgba(8, 22, 16, 0.86)';
         octx.fillRect(bx, by, bw, bh);
-        octx.strokeStyle = 'rgba(134, 239, 172, 0.45)';
-        octx.lineWidth = 1.5;
+        octx.strokeStyle = 'rgba(134, 239, 172, 0.5)';
+        octx.lineWidth = 1.6;
         octx.strokeRect(bx, by, bw, bh);
 
         const pScale = PITCH_PRESETS[state.pitchIdx].scale || 1;
-        const maxPw = bw - 36;
+        const maxPw = bw - 40;
         const pw = Math.round(maxPw * Math.min(1, 0.45 + (pScale - 1) * 0.18));
         const ph = state.propScale ? Math.round(Math.min(bh - 28, Math.max(30, 32 * Math.min(1.6, 1 + (pScale - 1) * 0.18)))) : 36;
         const px = bx + Math.round((bw - pw) / 2);
-        const py = by + Math.round((bh - 14 - ph) / 2);
+        const py = by + Math.round((bh - 15 - ph) / 2);
 
         octx.fillStyle = '#15803d';
         octx.fillRect(px, py, pw, ph);
@@ -4886,6 +4914,11 @@
         octx.strokeStyle = '#ffffff';
         octx.lineWidth = 1.5;
         octx.strokeRect(px, py, pw, ph);
+        // Penalty boxes
+        const boxW = Math.max(10, Math.round(pw * 0.14));
+        const boxH = Math.max(16, Math.round(ph * 0.62));
+        octx.strokeRect(px, py + Math.round((ph - boxH) / 2), boxW, boxH);
+        octx.strokeRect(px + pw - boxW, py + Math.round((ph - boxH) / 2), boxW, boxH);
         octx.beginPath();
         octx.moveTo(px + pw / 2, py);
         octx.lineTo(px + pw / 2, py + ph);
@@ -4903,27 +4936,38 @@
           const dy = py + Math.round(((i + 1) / (state.p1Count + 1)) * ph);
           octx.fillStyle = '#38bdf8';
           octx.beginPath();
-          octx.arc(px + pw * 0.22 + (i % 2) * 10, dy, 3.2, 0, Math.PI * 2);
+          octx.arc(px + pw * 0.24 + (i % 2) * 10, dy, 3.2, 0, Math.PI * 2);
           octx.fill();
         }
         for (let i = 0; i < state.p2Count; i++) {
           const dy = py + Math.round(((i + 1) / (state.p2Count + 1)) * ph);
           octx.fillStyle = '#f87171';
           octx.beginPath();
-          octx.arc(px + pw * 0.78 - (i % 2) * 10, dy, 3.2, 0, Math.PI * 2);
+          octx.arc(px + pw * 0.76 - (i % 2) * 10, dy, 3.2, 0, Math.PI * 2);
           octx.fill();
         }
-        drawGamePixelText(`${state.p1Count}v${state.p2Count} · ${PITCH_PRESETS[state.pitchIdx].label.replace('cancha:', '').trim()} · ${state.propScale ? 'proporcional' : 'solo ancho'}`, bx + bw / 2, by + bh - 15, 0.44, 'center', '#86efac');
+        // Center pulsing ball
+        const ballR = 3.2 + 0.5 * Math.sin(now / 260);
+        octx.fillStyle = '#ffffff';
+        octx.beginPath();
+        octx.arc(px + pw / 2, py + ph / 2, ballR, 0, Math.PI * 2);
+        octx.fill();
+        drawGamePixelText(`${state.p1Count}v${state.p2Count} · ${pScale}x · ${state.propScale ? 'proporcional' : 'solo ancho'}`, bx + bw / 2, by + bh - 15, 0.44, 'center', '#86efac');
         octx.restore();
       };
 
       // Top Header bar
-      octx.fillStyle = 'rgba(10, 28, 22, 0.78)';
+      octx.fillStyle = 'rgba(10, 28, 22, 0.84)';
       octx.fillRect(14, 10, 672, 30);
       octx.strokeStyle = '#facc15';
       octx.lineWidth = 2;
       octx.strokeRect(14, 10, 672, 30);
       drawGamePixelText('sala online', 26, 17, 0.68, 'left', '#facc15');
+      octx.fillStyle = '#22c55e';
+      octx.beginPath();
+      octx.arc(166, 25, 4, 0, Math.PI * 2);
+      octx.fill();
+      drawGamePixelText('v78', 176, 19, 0.46, 'left', '#86efac');
 
       const netBtnLbl = state.netKind === 'p2p' ? 'red: global' : (state.netKind === 'ws' ? 'red: local / wifi' : 'red: bluetooth');
       drawGamePixelBtn(netBtnLbl, 344, 13, 200, 24, state.netKind === 'bt' ? '#c084fc' : '#38bdf8');
@@ -4962,15 +5006,15 @@
         octx.strokeRect(348, 80, 336, 274);
 
         if (!state.roomCode) {
-          // Summary badge of configured match rules
-          octx.fillStyle = 'rgba(15, 23, 42, 0.72)';
+          // Summary badge (clickable shortcut to PARTIDO)
+          octx.fillStyle = 'rgba(15, 23, 42, 0.80)';
           octx.fillRect(28, 90, 302, 48);
-          octx.strokeStyle = 'rgba(56, 189, 248, 0.5)';
+          octx.strokeStyle = 'rgba(56, 189, 248, 0.65)';
           octx.strokeRect(28, 90, 302, 48);
           const reg = getRegionPreset();
           const tPreset = getTournamentPreset();
-          drawGamePixelText(`${state.p1Count} vs ${state.p2Count} · ${PITCH_PRESETS[state.pitchIdx].label.replace('cancha:', '').trim()} · ${getMatchEndPreset().short}`, 179, 98, 0.50, 'center', '#facc15');
-          drawGamePixelText(tPreset.id === 'off' ? `rondas: ${state.roundsTarget} · partido amistoso` : `${reg.cup} · ${tPreset.short}`, 179, 118, 0.46, 'center', '#86efac');
+          drawGamePixelText(`${state.p1Count} vs ${state.p2Count} · ${PITCH_PRESETS[state.pitchIdx].label.replace('cancha:', '').trim()} · ${getMatchEndPreset().short}`, 179, 97, 0.50, 'center', '#facc15');
+          drawGamePixelText(tPreset.id === 'off' ? `rondas: ${state.roundsTarget} · editar reglas` : `${reg.cup} · ${tPreset.short}`, 179, 118, 0.45, 'center', '#86efac');
 
           const codeEditing = state.editingField === 'code';
           const codeCursor = codeEditing && blink ? '_' : '';
@@ -4978,48 +5022,50 @@
           const wsIpCursor = wsIpEditing && blink ? '_' : '';
 
           drawGamePixelBtn(state.isPublicRoom ? 'sala: publica' : 'sala: privada', 28, 150, 302, 32, '#facc15');
-          drawGamePixelBtn('crear sala', 28, 190, 302, 36, '#22c55e', 'rgba(20, 83, 45, 0.78)');
+          drawGamePixelBtn('crear sala', 28, 190, 302, 36, '#22c55e', 'rgba(20, 83, 45, 0.84)');
           drawGamePixelBtn(
             `codigo: ${state.joinCodeInput || (codeEditing ? '' : '____')}${codeCursor}`,
             28, 236, 186, 32,
             codeEditing ? '#facc15' : '#94a3b8',
-            codeEditing ? 'rgba(113, 63, 18, 0.75)' : null
+            codeEditing ? 'rgba(113, 63, 18, 0.78)' : null
           );
-          drawGamePixelBtn('unirse', 222, 236, 108, 32, '#3b82f6', 'rgba(30, 58, 138, 0.78)');
+          drawGamePixelBtn('unirse', 222, 236, 108, 32, '#3b82f6', 'rgba(30, 58, 138, 0.84)');
 
           if (state.netKind === 'ws') {
             drawGamePixelBtn(
               `ip local: ${state.customWsHost || (location.host || 'auto')}${wsIpCursor}`,
               28, 278, 302, 30,
               wsIpEditing ? '#facc15' : '#38bdf8',
-              wsIpEditing ? 'rgba(113, 63, 18, 0.75)' : null
+              wsIpEditing ? 'rgba(113, 63, 18, 0.78)' : null
             );
           } else if (state.netKind === 'bt') {
-            drawGamePixelBtn('bluetooth', 28, 278, 162, 30, '#c084fc', 'rgba(88, 28, 135, 0.65)');
+            drawGamePixelBtn('bluetooth', 28, 278, 162, 30, '#c084fc', 'rgba(88, 28, 135, 0.72)');
             drawGamePixelBtn(
               `ip: ${state.customWsHost || 'hotspot'}${wsIpCursor}`,
               196, 278, 134, 30,
               wsIpEditing ? '#facc15' : '#38bdf8',
-              wsIpEditing ? 'rgba(113, 63, 18, 0.75)' : null
+              wsIpEditing ? 'rgba(113, 63, 18, 0.78)' : null
             );
           }
 
-          drawGamePixelText('salas publicas', 360, 90, 0.56, 'left', '#93c5fd');
+          drawGamePixelText('salas publicas', 360, 91, 0.56, 'left', '#93c5fd');
+          drawGamePixelBtn('actualizar', 568, 86, 108, 22, '#38bdf8', 'rgba(12, 74, 110, 0.72)');
           if (!state.publicRooms.length) {
-            drawGamePixelText('sin salas activas', 516, 200, 0.60, 'center', '#cbd5e1');
+            drawGamePixelText('sin salas activas', 516, 194, 0.60, 'center', '#cbd5e1');
+            drawGamePixelText('crea una o cambia de red arriba', 516, 220, 0.44, 'center', '#94a3b8');
           } else {
             for (let i = 0; i < Math.min(5, state.publicRooms.length); i++) {
               const r = state.publicRooms[i];
               const ry = 114 + i * 44;
               const maxP = r.maxPlayers || 2;
               const isFull = r.players >= maxP;
-              octx.fillStyle = 'rgba(10, 28, 22, 0.78)';
+              octx.fillStyle = 'rgba(10, 28, 22, 0.82)';
               octx.fillRect(356, ry, 240, 38);
               octx.strokeStyle = isFull ? 'rgba(248,113,113,0.55)' : 'rgba(56,189,248,0.65)';
               octx.strokeRect(356, ry, 240, 38);
               drawGamePixelText(`${r.code} · ${r.hostName} (${r.players}/${maxP})`, 364, ry + 5, 0.48, 'left', '#facc15');
               drawGamePixelText(r.cfgLabel || '1v1 normal', 364, ry + 21, 0.43, 'left', '#cbd5e1');
-              drawGamePixelBtn(isFull ? 'llena' : 'ir', 600, ry, 76, 38, isFull ? '#f87171' : '#38bdf8');
+              drawGamePixelBtn(isFull ? 'llena' : 'entrar', 600, ry, 76, 38, isFull ? '#f87171' : '#22c55e', isFull ? null : 'rgba(20, 83, 45, 0.78)');
             }
           }
         } else {
@@ -5131,14 +5177,14 @@
         const multiLbl = state.teamControl === 'closest' ? 'cercano' : state.teamControl;
 
         drawGamePixelText(guestLocked ? 'reglas (anfitrion)' : 'configuracion de cancha', 28, 88, 0.50, 'left', guestLocked ? '#94a3b8' : '#86efac');
-        drawGamePixelBtn(`equipos: ${state.p1Count} vs ${state.p2Count}`, 26, 108, 308, 36, rBorder, rBg);
-        drawGamePixelBtn(PITCH_PRESETS[state.pitchIdx].label, 26, 158, 308, 36, rBorder, rBg);
+        drawGamePixelBtn(`equipos: ${state.p1Count} vs ${state.p2Count}`, 26, 108, 308, 36, guestLocked ? rBorder : '#22c55e', rBg);
+        drawGamePixelBtn(PITCH_PRESETS[state.pitchIdx].label, 26, 158, 308, 36, guestLocked ? rBorder : '#38bdf8', rBg);
         drawGamePixelBtn(`escala: ${state.propScale ? 'proporcional' : 'solo ancho'}`, 26, 208, 308, 36, state.propScale ? '#facc15' : rBorder, rBg);
-        drawGamePixelBtn(getMatchEndPreset().label, 26, 258, 308, 36, getMatchEndPreset().id !== 't90' ? '#facc15' : rBorder, rBg);
+        drawGamePixelBtn(getMatchEndPreset().label, 26, 258, 308, 36, getMatchEndPreset().id !== 't90' ? '#fb923c' : rBorder, rBg);
 
         drawGamePixelText('rondas y camara', 368, 88, 0.50, 'left', '#93c5fd');
-        drawGamePixelBtn(`rondas: ${state.roundsTarget}${state.roundsTarget === 2 ? ' (desempate oro)' : ''}`, 366, 108, 308, 36, rBorder, rBg);
-        drawGamePixelBtn(`control: ${multiLbl}`, 366, 158, 308, 36, rBorder, rBg);
+        drawGamePixelBtn(`rondas: ${state.roundsTarget}${state.roundsTarget === 2 ? ' (desempate oro)' : ''}`, 366, 108, 308, 36, state.roundsTarget === 2 ? '#facc15' : rBorder, rBg);
+        drawGamePixelBtn(`control: ${multiLbl}`, 366, 158, 308, 36, guestLocked ? rBorder : '#a78bfa', rBg);
         drawGamePixelBtn(`mi camara: ${state.camMode}`, 366, 208, 308, 36, '#38bdf8');
         drawPitchScalePreview(366, 256, 308, 86);
       }
@@ -5148,23 +5194,32 @@
         const reg = getRegionPreset();
         const tPreset = getTournamentPreset();
         const guestLocked = Boolean(state.roomCode && state.role === 'guest');
-        octx.fillStyle = 'rgba(6, 18, 14, 0.70)';
+        octx.fillStyle = 'rgba(6, 18, 14, 0.72)';
         octx.fillRect(16, 80, 668, 274);
         octx.strokeStyle = reg.color || '#facc15';
         octx.strokeRect(16, 80, 668, 274);
 
-        // Left showcase box (World Cup 3D trophy + Regional Globe)
-        octx.fillStyle = 'rgba(10, 20, 32, 0.78)';
+        // Left showcase box (World Cup 3D trophy + sparkles + Regional Globe)
+        octx.fillStyle = 'rgba(10, 20, 32, 0.82)';
         octx.fillRect(26, 90, 252, 254);
         octx.strokeStyle = reg.color || '#facc15';
         octx.strokeRect(26, 90, 252, 254);
 
-        drawRetro3DTrophy(152, 188, 1.35, reg.color, now);
+        drawRetro3DTrophy(152, 182, 1.35, reg.color, now);
+        // Subtle animated gold sparkles
+        for (let s = 0; s < 4; s++) {
+          const ang = (now / 900) + s * 1.57;
+          const sx = 152 + Math.cos(ang) * 44;
+          const sy = 166 + Math.sin(ang) * 26;
+          octx.fillStyle = (Math.sin(now / 180 + s) > 0) ? '#fef08a' : '#facc15';
+          octx.fillRect(sx - 2, sy - 2, 4, 4);
+        }
         drawRegionalGlobeEmblem(62, 120, reg);
-        drawGamePixelText(reg.cup, 152, 252, 0.60, 'center', reg.color || '#facc15');
-        drawGamePixelText(reg.nations.slice(0, 3).join(' · '), 152, 280, 0.43, 'center', '#e2e8f0');
-        drawGamePixelText(reg.nations.slice(3, 6).join(' · '), 152, 298, 0.43, 'center', '#94a3b8');
-        drawGamePixelText(tPreset.id === 'off' ? 'elige un formato' : `copa ${tPreset.short}`, 152, 320, 0.46, 'center', '#86efac');
+        drawGamePixelText(reg.cup, 152, 244, 0.60, 'center', reg.color || '#facc15');
+        drawGamePixelText(reg.nations.slice(0, 3).join(' · '), 152, 270, 0.43, 'center', '#e2e8f0');
+        drawGamePixelText(reg.nations.slice(3, 6).join(' · '), 152, 288, 0.43, 'center', '#94a3b8');
+        drawGamePixelText(tPreset.id === 'off' ? 'elige un formato' : `copa ${tPreset.short}`, 152, 308, 0.46, 'center', '#86efac');
+        drawGamePixelText('grupos - 8vos - 4tos - semi - final', 152, 326, 0.36, 'center', '#facc15');
 
         // Right controls
         drawGamePixelText(guestLocked ? 'torneo online (anfitrion)' : 'copa mundial y regiones', 296, 92, 0.52, 'left', '#facc15');
@@ -5174,7 +5229,7 @@
         drawGamePixelBtn(
           state.roomCode ? 'aplicar e ir a sala' : 'crear torneo online',
           294, 280, 372, 44,
-          '#22c55e', 'rgba(20, 83, 45, 0.84)'
+          '#22c55e', 'rgba(20, 83, 45, 0.86)'
         );
       }
 
@@ -5187,22 +5242,28 @@
         const shorts = SHORTS_PRESETS[state.shortsIdx] || 'liso';
         const hair = HAIR_PRESETS[state.hairIdx] || 'clasico';
 
-        octx.fillStyle = 'rgba(8, 12, 24, 0.66)';
+        octx.fillStyle = 'rgba(8, 12, 24, 0.68)';
         octx.fillRect(16, 80, 668, 274);
         octx.strokeStyle = 'rgba(232, 121, 249, 0.45)';
         octx.strokeRect(16, 80, 668, 274);
 
         // Left Spotlight Preview Box
-        octx.fillStyle = 'rgba(10, 18, 34, 0.78)';
+        octx.fillStyle = 'rgba(10, 18, 34, 0.82)';
         octx.fillRect(26, 90, 230, 192);
         octx.strokeStyle = '#facc15';
         octx.strokeRect(26, 90, 230, 192);
 
         const cx = 141;
+        const bobY = Math.sin(now / 260) * 2;
         const sRgb = skin.t0s || [40, 100, 170];
         const pCol = skin.t0p || [255, 255, 255];
+        // Stadium floor spotlight oval
+        octx.fillStyle = 'rgba(250, 204, 21, 0.16)';
+        octx.beginPath();
+        octx.ellipse(cx, 240, 44, 10, 0, 0, Math.PI * 2);
+        octx.fill();
         octx.save();
-        octx.translate(cx, 178);
+        octx.translate(cx, 178 + bobY);
         octx.scale(1.65, 1.65);
         octx.translate(-cx, -112);
         drawTintedSprite(previewImgs.leg, cx - 11, 130, 8, 14, pCol);
@@ -5235,8 +5296,8 @@
         );
 
         drawGamePixelText('personalizar jugador', 278, 92, 0.52, 'left', '#e879f9');
-        drawGamePixelBtn(`skin: ${skin.label}`, 278, 116, 190, 36);
-        drawGamePixelBtn(`piel: ${skinTone.label}`, 278, 166, 190, 36);
+        drawGamePixelBtn(`skin: ${skin.label}`, 278, 116, 190, 36, '#38bdf8', null, null, skin.t0s || [40, 100, 170]);
+        drawGamePixelBtn(`piel: ${skinTone.label}`, 278, 166, 190, 36, null, null, null, skinTone.rgb || [244, 194, 150]);
         drawGamePixelBtn(`camisa: ${jersey}`, 278, 216, 190, 36);
         if (skin.id === 'custom') {
           drawGamePixelBtn('editar color', 278, 266, 190, 36, '#ffffff', rgbToHex(state.customColors.t0s));
