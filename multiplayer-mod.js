@@ -430,6 +430,31 @@
         if (l && l.name) state.layouts[l.name] = l;
       }
     }
+    if (!rt._swcQNHooked && typeof rt.qN === 'function') {
+      rt._swcQNHooked = true;
+      const origQN = rt.qN;
+      rt.qN = function (layout) {
+        const res = origQN.call(this, layout);
+        if (layout && layout.name === 'partita') {
+          const me = state._suddenDeathRound ? { type: 'goals', val: 1 } : getMatchEndPreset();
+          const b0 = state.types['t1'] && state.types['t1'].i && state.types['t1'].i[0];
+          if (b0 && b0.rb) {
+            b0.rb[5] = (state.mode === 'online' && state.role === 'guest') ? 99999 : (me.type === 'goals' ? 99999 : me.val);
+            b0.rb[7] = (state.mode === 'online' && state.role === 'guest') ? 99999 : 1;
+          }
+          setVar('tempoRecupero', 0);
+          const d39L = state.types['t39'] && state.types['t39'].i && state.types['t39'].i[0];
+          if (d39L && d39L.Ic && Number(d39L.Ic['option_mode']) !== 1) d39L.Ic['option_mode'] = 1;
+          const t22Hide = state.types['t22'] && state.types['t22'].i && state.types['t22'].i[0];
+          if (t22Hide) {
+            t22Hide.visible = false;
+            t22Hide.y = -201;
+            if (typeof t22Hide.Na === 'function') t22Hide.Na();
+          }
+        }
+        return res;
+      };
+    }
     if (!rt._swcSetSizeHooked && typeof rt.setSize === 'function') {
       rt._swcSetSizeHooked = true;
       const origSetSize = rt.setSize;
@@ -5448,10 +5473,24 @@
             ballObj.rb[3] = 0;
             ballObj.rb[4] = 0;
           }
-          // Block Construct 2's own internal match-end timer (rb[3]=999) when our authoritative referee has NOT ended the match
-          if (ballObj.rb[3] === 999 && !state._goalLimitReached && !state._timeEndReached && !state._matchEndedPendingWin) {
-            ballObj.rb[3] = 99;
-            if ((ballObj.rb[4] || 0) > 61) ballObj.rb[4] = 61;
+          // Block Construct 2's own internal match-end timer (rb[3]=999 / t22 winner banner) when our authoritative referee has NOT ended the match
+          const t22Win = state.types['t22'] && state.types['t22'].i && state.types['t22'].i[0];
+          if (t22Win && (t22Win.visible || t22Win.y > -100)) {
+            t22Win.visible = false;
+            t22Win.y = -201;
+            if (typeof t22Win.Na === 'function') t22Win.Na();
+          }
+          const curTCheck = Number(getVar('tempo')) || 0;
+          const realMatchEndReady = matchEnd.type === 'goals'
+            ? ((curS0 || 0) >= matchEnd.val || (curS1 || 0) >= matchEnd.val)
+            : (curTCheck >= matchEnd.val && (curS0 || 0) !== (curS1 || 0));
+          if (ballObj.rb[3] === 999 && !realMatchEndReady && !state._goalLimitReached && !state._timeEndReached && !state._matchEndedPendingWin) {
+            ballObj.rb[3] = 0;
+            ballObj.rb[4] = 0;
+            if (state.rt && state.rt.Je < 0.99 && !state.goalActive && !state.roundBreak) {
+              state.rt.Je = 1;
+              state._slowMoStartedAt = 0;
+            }
           }
           const curBallGoalState = ballObj.rb[3] || 0;
           if (curBallGoalState !== 0 && state._prevBallState === 0 && !state._goalLimitReached && !state._timeEndReached && !(state._goalRestartingUntil && now < state._goalRestartingUntil)) {
@@ -5581,6 +5620,7 @@
             if (reached && !state._goalLimitReached) {
               state._goalLimitReached = true;
               state._goalLimitWinAt = now + 850;
+              state.goalContinueAt = 0;
               ballObj.rb[3] = 999;
               ballObj.rb[4] = 0;
               playGameSound('fischio_end', -6);
@@ -5613,9 +5653,10 @@
                     sendWs({ type: 'round_toast', txt: otTxt, r0: state.round0, r1: state.round1, cr: state.currentRound });
                   }
                 }
-              } else if (!state._timeEndReached && (ballObj.rb[3] === 0 || ballObj.rb[3] >= 99)) {
+              } else if (!state._timeEndReached) {
                 state._timeEndReached = true;
                 state._timeEndWinAt = now + 1000;
+                state.goalContinueAt = 0;
                 if (ballObj.rb[3] !== 999) {
                   playCelebrationAudio();
                 }
