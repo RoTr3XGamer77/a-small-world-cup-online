@@ -2441,8 +2441,11 @@
         if (sPt.y >= 64 && sPt.y <= 90) {
           state.exitMenuOpen = false;
           if (state.mode !== 'online') {
-            setVar('score0', 0); setVar('score1', 0); setVar('tempo', 0); setVar('tempoRecupero', 0);
-            state.round0 = 0; state.round1 = 0; state.lastScore0 = 0; state.lastScore1 = 0;
+            state.currentRound = 1;
+            state.round0 = 0;
+            state.round1 = 0;
+            state._suddenDeathRound = false;
+            resetMatchRuntimeCounters();
             goToLayout('titolo');
             setTimeout(() => goToLayout('partita'), 60);
           }
@@ -4267,10 +4270,18 @@
       state._timeEndWinAt = 0;
       state._overtimeNotified = false;
       state._prevBallPos = null;
-      if (rt.ja.name === 'titolo' && prevL === 'win') {
+      if (rt.ja.name === 'titolo' && (prevL === 'win' || prevL === 'partita')) {
         clearPendingMatchTimers();
+        state.exitMenuOpen = false;
         state._suddenDeathRound = false;
         state._matchEndedPendingWin = false;
+        if (!(state.tournament && state.tournament.active)) {
+          state.toastText = '';
+          state.toastUntil = 0;
+          if (prevL === 'win' || !(state.mode === 'online' && state.peerConnected)) {
+            state.celebration = null;
+          }
+        }
       }
       p2Drag.active = false;
       p2Drag.pointerId = null;
@@ -4333,28 +4344,36 @@
         ensureGoalSensorsForNormalPitch();
       }
 
-      // Keep native SpriteFont t17 / t18 anchored relative to the live center timer (t21) on any screen size
+      // Keep native SpriteFont t17 / t18 anchored relative to the live center timer (t21), supporting 2-3+ digits cleanly
       const t21 = state.types['t21'] && state.types['t21'].i && state.types['t21'].i[0];
       const lw = (rt && rt.O) ? rt.O : 700;
       const tLeft = t21 ? t21.x : (lw / 2 - 48);
       const tRight = t21 ? (t21.x + t21.width) : (lw / 2 + 48);
       const t17 = state.types['t17'] && state.types['t17'].i && state.types['t17'].i[0];
       const t18 = state.types['t18'] && state.types['t18'].i && state.types['t18'].i[0];
+      const strS0 = String(curS0 || 0);
+      const strS1 = String(curS1 || 0);
       if (t17) {
-        const tx17 = tLeft - 42;
-        if (t17.x !== tx17 || t17.y !== 6 || t17.width !== 48) {
-          t17.x = tx17; t17.y = 6; t17.width = 48;
+        const charW0 = t17.vk || 32;
+        const w17 = Math.max(112, strS0.length * charW0 + 16);
+        const tx17 = tLeft - (10 + strS0.length * charW0);
+        if (t17.fl !== 0) { t17.fl = 0; t17.Qh = true; }
+        if (t17.x !== tx17 || t17.y !== 6 || t17.width !== w17) {
+          t17.x = tx17; t17.y = 6; t17.width = w17;
           if (typeof t17.Na === 'function') t17.Na();
         }
-        setSpriteFontText(t17, String(curS0 || 0));
+        setSpriteFontText(t17, strS0);
       }
       if (t18) {
+        const charW1 = t18.vk || 32;
+        const w18 = Math.max(112, strS1.length * charW1 + 16);
         const tx18 = tRight + 6;
-        if (t18.x !== tx18 || t18.y !== 6 || t18.width !== 48) {
-          t18.x = tx18; t18.y = 6; t18.width = 48;
+        if (t18.fl !== 0) { t18.fl = 0; t18.Qh = true; }
+        if (t18.x !== tx18 || t18.y !== 6 || t18.width !== w18) {
+          t18.x = tx18; t18.y = 6; t18.width = w18;
           if (typeof t18.Na === 'function') t18.Na();
         }
-        setSpriteFontText(t18, String(curS1 || 0));
+        setSpriteFontText(t18, strS1);
       }
 
       const skin = getActiveSkin();
@@ -4362,8 +4381,10 @@
       if (skin.t0s) {
         setVar('team0sR', skin.t0s[0]); setVar('team0sG', skin.t0s[1]); setVar('team0sB', skin.t0s[2]);
         setVar('team0pR', skin.t0p[0]); setVar('team0pG', skin.t0p[1]); setVar('team0pB', skin.t0p[2]);
-        const t1s = oppSkin.t1s || skin.t1s;
-        const t1p = oppSkin.t1p || skin.t1p;
+      }
+      const t1s = (oppSkin && oppSkin.t1s) || (skin && skin.t1s) || (state.mode !== 'online' ? [220, 38, 38] : null);
+      const t1p = (oppSkin && oppSkin.t1p) || (skin && skin.t1p) || (state.mode !== 'online' ? [255, 255, 255] : null);
+      if (t1s && t1p) {
         setVar('team1sR', t1s[0]); setVar('team1sG', t1s[1]); setVar('team1sB', t1s[2]);
         setVar('team1pR', t1p[0]); setVar('team1pG', t1p[1]); setVar('team1pB', t1p[2]);
       }
@@ -5297,7 +5318,7 @@
       octx.beginPath();
       octx.arc(166, 25, 4, 0, Math.PI * 2);
       octx.fill();
-      drawGamePixelText('v81', 176, 19, 0.46, 'left', '#86efac');
+      drawGamePixelText('v82', 176, 19, 0.46, 'left', '#86efac');
 
       const netBtnLbl = state.netKind === 'p2p' ? 'red: global' : (state.netKind === 'ws' ? 'red: local / wifi' : 'red: bluetooth');
       drawGamePixelBtn(netBtnLbl, 344, 13, 200, 24, state.netKind === 'bt' ? '#c084fc' : '#38bdf8');
@@ -6074,11 +6095,17 @@
       }
       octx.restore();
 
-      // Top HUD player names anchored to the live center timer (t21) so PC and mobile phones align 100%
+      // Top HUD player names anchored to the live center timer (t21), shifting outward cleanly for 2-3 digit scores
       const t21Hud = state.types['t21'] && state.types['t21'].i && state.types['t21'].i[0];
       const lwHud = (rt && rt.O) ? rt.O : 700;
       const tLeftHud = t21Hud ? t21Hud.x : (lwHud / 2 - 48);
       const tRightHud = t21Hud ? (t21Hud.x + t21Hud.width) : (lwHud / 2 + 48);
+      const charW0Hud = (state.types['t17'] && state.types['t17'].i && state.types['t17'].i[0] && state.types['t17'].i[0].vk) || 32;
+      const charW1Hud = (state.types['t18'] && state.types['t18'].i && state.types['t18'].i[0] && state.types['t18'].i[0].vk) || 32;
+      const digits0Hud = String(Number(getVar('score0')) || 0).length;
+      const digits1Hud = String(Number(getVar('score1')) || 0).length;
+      const p1NameX = tLeftHud - (22 + digits0Hud * charW0Hud);
+      const p2NameX = tRightHud + (22 + digits1Hud * charW1Hud);
       octx.save();
       octx.font = '800 13px system-ui, sans-serif';
       octx.textBaseline = 'middle';
@@ -6086,12 +6113,12 @@
       octx.strokeStyle = 'rgba(0,0,0,0.85)';
       octx.textAlign = 'right';
       octx.fillStyle = '#93c5fd';
-      octx.strokeText(p1BaseName.toUpperCase(), tLeftHud - 54, 22);
-      octx.fillText(p1BaseName.toUpperCase(), tLeftHud - 54, 22);
+      octx.strokeText(p1BaseName.toUpperCase(), p1NameX, 22);
+      octx.fillText(p1BaseName.toUpperCase(), p1NameX, 22);
       octx.textAlign = 'left';
       octx.fillStyle = '#fde047';
-      octx.strokeText(p2BaseName.toUpperCase(), tRightHud + 54, 22);
-      octx.fillText(p2BaseName.toUpperCase(), tRightHud + 54, 22);
+      octx.strokeText(p2BaseName.toUpperCase(), p2NameX, 22);
+      octx.fillText(p2BaseName.toUpperCase(), p2NameX, 22);
       octx.restore();
 
       // Top-right SALIR dropdown button + menu + confirmation warning modal (responsive lwHud/lhHud)
