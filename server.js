@@ -578,7 +578,8 @@ function handleMessage(socket, rawText) {
 
     case 'round_toast':
     case 'match_over':
-    case 'tournament_state': {
+    case 'tournament_state':
+    case 'goal_clear': {
       const room = rooms.get(socket._roomCode);
       if (room && room.host === socket) {
         broadcastToRoom(room, msg, socket);

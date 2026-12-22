@@ -138,7 +138,8 @@
   const DEFAULT_BLE_SERVICE = '0000ffe0-0000-1000-8000-00805f9b34fb';
 
   const state = {
-    mode: 'cpu', // 'cpu' | 'local' | 'online'
+    mode: 'cpu', // 'cpu' | 'local' | 'online' (active runtime mode during matches)
+    menuMode: 'cpu', // 'cpu' | 'local' | 'torneo1p' | 'torneo2p' | 'online' (selected main menu MODO)
     role: 'host', // 'host' | 'guest'
     myPeerId: 'host',
     myTeam: 0,
@@ -215,6 +216,7 @@
     roundsIdx: 0,
     roundsTarget: 1,
     _suddenDeathRound: false,
+    _inRoundAdvance: false,
     _goalLimitReached: false,
     _goalLimitWinAt: 0,
     _timeEndReached: false,
@@ -277,6 +279,7 @@
       localStorage.setItem(STORAGE_KEY, JSON.stringify({
         v68Reset: true,
         mode: state.mode === 'online' ? 'cpu' : state.mode,
+        menuMode: state.menuMode === 'online' ? 'cpu' : state.menuMode,
         teamPresetIdx: state.teamPresetIdx,
         pitchIdx: state.pitchIdx,
         propScale: state.propScale,
@@ -309,6 +312,12 @@
       if (!raw) return;
       const s = JSON.parse(raw);
       if (s.mode === 'cpu' || s.mode === 'local') state.mode = s.mode;
+      if (s.menuMode === 'cpu' || s.menuMode === 'local' || s.menuMode === 'torneo1p' || s.menuMode === 'torneo2p') {
+        state.menuMode = s.menuMode;
+        state.mode = (s.menuMode === 'torneo2p' || s.menuMode === 'local') ? 'local' : 'cpu';
+      } else {
+        state.menuMode = state.mode;
+      }
       if (typeof s.teamPresetIdx === 'number' && TEAM_PRESETS[s.teamPresetIdx]) {
         state.teamPresetIdx = s.teamPresetIdx;
         state.p1Count = TEAM_PRESETS[s.teamPresetIdx][0];
@@ -683,10 +692,20 @@
     return REGION_PRESETS[state.regionIdx] || REGION_PRESETS[0];
   }
 
+  function isMenuTournament() {
+    return state.menuMode === 'torneo1p' || state.menuMode === 'torneo2p';
+  }
+
   function getTitleLabelForVar(varIdx) {
+    const isTourMenu = isMenuTournament();
+    const reg = getRegionPreset();
+    const copaSlug = reg.id === 'global' ? 'mundial' : reg.id;
     switch (varIdx) {
       case 2:
-        return state.mode === 'cpu' ? 'modo:1p vs cpu' : state.mode === 'local' ? 'modo:2p local' : 'modo:online';
+        if (state.menuMode === 'torneo1p') return 'modo:torneo 1p';
+        if (state.menuMode === 'torneo2p') return 'modo:torneo 2p';
+        if (state.menuMode === 'online' || state.mode === 'online') return 'modo:online';
+        return state.mode === 'local' ? 'modo:2p local' : 'modo:1p vs cpu';
       case 3:
         return `equipos:${state.p1Count} vs ${state.p2Count}`;
       case 4:
@@ -695,10 +714,12 @@
         return 'ajustes';
       case 6:
         return PITCH_PRESETS[state.pitchIdx].label;
-      case 5:
-        return `rondas:${state.roundsTarget}`;
+      case 5: {
+        const effIdx = state.tournamentIdx > 0 ? state.tournamentIdx : 1;
+        return isTourMenu ? `torneo:${(TOURNAMENT_PRESETS[effIdx] || TOURNAMENT_PRESETS[1]).short}` : `rondas:${state.roundsTarget}`;
+      }
       case 8:
-        return '';
+        return isTourMenu ? `copa:${copaSlug}` : '';
       case 10:
         return state.teamControl === 'closest' ? 'multi:cercano' : (state.teamControl === 'manual' ? 'multi:manual' : 'multi:todos');
       case 11:
@@ -771,9 +792,10 @@
       if (!inst || !inst.rb) continue;
       const vid = inst.rb[0];
       if (vid === 8) {
-        inst.visible = false;
+        inst.visible = isMenuTournament();
+        inst.opacity = 1.0;
       } else if (vid === 3 || vid === 5 || vid === 6) {
-        // Keep equipos (3), rondas (5), and cancha (6) visible but greyed-out/disabled in Online mode
+        // Keep equipos (3), rondas/torneo (5), and cancha (6) visible but greyed-out/disabled in Online mode
         inst.visible = true;
         inst.opacity = state.mode === 'online' ? 0.28 : 1.0;
       }
@@ -1580,10 +1602,27 @@
     p2: { angle: -145, charging: false, power: 0 }
   };
 
-  function cycleMode() {
-    state.mode = state.mode === 'cpu' ? 'local' : state.mode === 'local' ? 'online' : 'cpu';
+  function setMenuMode(nextMode) {
+    state.menuMode = nextMode;
+    if (nextMode === 'torneo1p') {
+      state.mode = 'cpu';
+    } else if (nextMode === 'torneo2p') {
+      state.mode = 'local';
+    } else {
+      state.mode = nextMode;
+    }
+    if (nextMode !== 'online') {
+      clearOnlineStateForOffline();
+    }
     saveSettings();
     updateNativeTitleMenu();
+  }
+
+  function cycleMode() {
+    const order = ['cpu', 'local', 'torneo1p', 'torneo2p', 'online'];
+    const idx = order.indexOf(state.menuMode);
+    const next = order[(idx + 1) % order.length];
+    setMenuMode(next);
   }
 
   function getCurrentRulesCfg() {
@@ -1702,8 +1741,21 @@
     sendSyncRules();
   }
 
-  function cycleTournament() {
-    state.tournamentIdx = (state.tournamentIdx + 1) % TOURNAMENT_PRESETS.length;
+  function cycleTournament(activeOnly) {
+    if (activeOnly) {
+      const cur = state.tournamentIdx > 0 ? state.tournamentIdx : 1;
+      const next = cur >= TOURNAMENT_PRESETS.length - 1 ? 1 : (cur + 1);
+      state.tournamentIdx = next;
+    } else {
+      state.tournamentIdx = (state.tournamentIdx + 1) % TOURNAMENT_PRESETS.length;
+      if (state.mode !== 'online') {
+        if (state.tournamentIdx === 0 && isMenuTournament()) {
+          state.menuMode = state.mode === 'local' ? 'local' : 'cpu';
+        } else if (state.tournamentIdx > 0 && !isMenuTournament()) {
+          state.menuMode = state.mode === 'local' ? 'torneo2p' : 'torneo1p';
+        }
+      }
+    }
     saveSettings();
     updateNativeTitleMenu();
     sendSyncRules();
@@ -2507,7 +2559,7 @@
           if (shouldFireMenuTap(e, pt)) fn();
         };
         if (pt.y >= 44 && pt.y <= 78) { hitRight(() => { state.animeGalleryOpen = true; }); return true; }
-        if (pt.y >= 88 && pt.y <= 122) { hitRight(cycleTournament); return true; }
+        if (pt.y >= 88 && pt.y <= 122) { hitRight(() => cycleTournament(false)); return true; }
         if (pt.y >= 132 && pt.y <= 166) { hitRight(cycleRegion); return true; }
         if (state.mode === 'local' && pt.y >= 176 && pt.y <= 210) {
           e.stopImmediatePropagation();
@@ -2571,25 +2623,7 @@
       return false;
     }
 
-    // Main title screen (scrollX ~ 350): Offline Tournament & Region buttons below Fan Game credits
-    if (state.mode !== 'online' && pt.x >= 90 && pt.x <= 302) {
-      if (pt.y >= 202 && pt.y <= 236) {
-        e.stopImmediatePropagation();
-        e.stopPropagation();
-        e.preventDefault();
-        if (shouldFireMenuTap(e, pt)) cycleTournament();
-        return true;
-      }
-      if (state.tournamentIdx > 0 && pt.y >= 240 && pt.y <= 266) {
-        e.stopImmediatePropagation();
-        e.stopPropagation();
-        e.preventDefault();
-        if (shouldFireMenuTap(e, pt)) cycleRegion();
-        return true;
-      }
-    }
-
-    // Main title screen (scrollX ~ 350)
+    // Main title screen (scrollX ~ 350): right-hand native options column (x: 398..698)
     if (pt.x >= 398 && pt.x <= 698) {
       const hitAction = (fn) => {
         e.stopImmediatePropagation();
@@ -2602,14 +2636,24 @@
       if (state.mode !== 'online') {
         if (pt.y >= 60 && pt.y <= 100) { hitAction(cycleTeams); return true; }    // var 3: equipos
         if (pt.y >= 168 && pt.y <= 208) { hitAction(cyclePitch); return true; }   // var 6: cancha
-        if (pt.y >= 212 && pt.y <= 252) { hitAction(cycleRounds); return true; }  // var 5: rondas
+        if (pt.y >= 212 && pt.y <= 252) {                                         // var 5: rondas o formato torneo
+          hitAction(() => {
+            if (isMenuTournament()) cycleTournament(true);
+            else cycleRounds();
+          });
+          return true;
+        }
+        if (pt.y >= 276 && pt.y <= 316 && isMenuTournament()) {                   // var 8: copa / region cuando hay torneo
+          hitAction(cycleRegion);
+          return true;
+        }
       } else if ((pt.y >= 60 && pt.y <= 100) || (pt.y >= 168 && pt.y <= 252)) {
         e.stopImmediatePropagation();
         e.stopPropagation();
         e.preventDefault();
         return true;
       }
-      if (pt.y >= 276 && pt.y <= 316) {                                           // var 8: hidden
+      if (pt.y >= 276 && pt.y <= 316) {
         e.stopImmediatePropagation();
         e.stopPropagation();
         e.preventDefault();
@@ -2623,13 +2667,21 @@
       e.stopPropagation();
       e.preventDefault();
       if (shouldFireMenuTap(e, pt)) {
-        if (state.mode === 'online') {
+        if (state.mode === 'online' || state.menuMode === 'online') {
+          state.mode = 'online';
+          state.menuMode = 'online';
+          state.tournament = null;
           state.round0 = 0;
           state.round1 = 0;
           state.currentRound = 1;
+          resetMatchRuntimeCounters();
           openLobby();
         } else {
-          // Start directly in partita (skip selecaoNew country selection, pick random opponent skin!)
+          // Strict offline isolation: wipe any residual online room/peer data and start either a clean normal match OR a clean Tournament
+          clearOnlineStateForOffline();
+          const wantTour = isMenuTournament();
+          const baseM = (state.menuMode === 'torneo2p' || state.mode === 'local') ? 'local' : 'cpu';
+          state.mode = baseM;
           const nonCustom = SKIN_PRESETS.filter((s, idx) => s.id !== 'custom' && idx !== state.skinIdx);
           const pick = nonCustom.length ? nonCustom[Math.floor(Math.random() * nonCustom.length)] : SKIN_PRESETS[0];
           state.oppSkinIdx = Math.max(0, SKIN_PRESETS.indexOf(pick));
@@ -2637,8 +2689,10 @@
           state.round0 = 0;
           state.round1 = 0;
           state._suddenDeathRound = false;
+          state.tournament = null;
           resetMatchRuntimeCounters();
-          const offTour = (getTournamentPreset().id !== 'off') ? initTournamentState(state.mode) : null;
+          if (wantTour && state.tournamentIdx <= 0) state.tournamentIdx = 1;
+          const offTour = wantTour ? initTournamentState(baseM) : null;
           if (!offTour) state.tournament = null;
           goToLayout('partita');
           if (offTour) {
@@ -4094,6 +4148,66 @@
     }
   }
 
+  function clearOnlineStateForOffline() {
+    state.roomCode = '';
+    state.peerConnected = false;
+    state.peerLook = null;
+    state.roomPlayers = [];
+    state.humanSlots.clear();
+    state.slotLooks = {};
+    state.snapBuffer.length = 0;
+    state.myPeerId = 'host';
+    state.myTeam = 0;
+    state.mySlot = 0;
+    state.role = 'host';
+    state._endingRoom = false;
+    state.lastSentVarsJson = '';
+    state.lastSentCfgJson = '';
+  }
+
+  function enforcePitchContainment(ballObj) {
+    if (state.mode === 'online' && state.role === 'guest') return;
+    const pS = state.pitchScale || 1;
+    const W = Math.round(700 * pS);
+    const extraH = (state.propScale && pS > 1) ? (Math.round(400 * pS) - 400) : 0;
+    const floorY = 355 + extraH;
+    const goalH = extraH > 0 ? Math.round(140 * pS) : 140;
+    const goalTop = floorY - goalH + 6;
+
+    // Keep ball inside playable stadium & inside goal pockets (no tunneling through walls/roof/floor)
+    if (ballObj && ballObj.rb && ballObj.rb[3] === 0 && !state._goalLimitReached && !state._timeEndReached) {
+      let bx = ballObj.x;
+      let by = ballObj.y;
+      let needBallFix = false;
+      if (by < 26) { by = 28; needBallFix = true; }
+      else if (by > floorY - 4) { by = floorY - 8; needBallFix = true; }
+      if (by < goalTop) {
+        if (bx < 8) { bx = 12; needBallFix = true; }
+        else if (bx > W - 8) { bx = W - 12; needBallFix = true; }
+      } else {
+        if (bx < -30) { bx = -26; needBallFix = true; }
+        else if (bx > W + 30) { bx = W + 26; needBallFix = true; }
+      }
+      if (needBallFix) {
+        movePhysicsInstCleanly(ballObj, bx, by);
+      }
+    }
+
+    // Prevent any player body (t4) from passing through stadium walls/floor/ceiling
+    const t4 = state.types['t4'];
+    if (t4 && t4.i) {
+      for (let i = 0; i < t4.i.length; i++) {
+        const b = t4.i[i];
+        if (!b) continue;
+        if (b.x < -6 || b.x > W + 6 || b.y < 20 || b.y > floorY + 8) {
+          const cx = clamp(b.x, 16, W - 16);
+          const cy = clamp(b.y, 34, floorY - 14);
+          movePhysicsInstCleanly(b, cx, cy);
+        }
+      }
+    }
+  }
+
   function resetMatchRuntimeCounters() {
     clearPendingMatchTimers();
     resetPartitaLayerScale();
@@ -4205,6 +4319,7 @@
     state.tournament = null;
     if (prevBaseMode && prevBaseMode !== 'online') {
       state.mode = prevBaseMode;
+      state.menuMode = prevBaseMode === 'local' ? 'torneo2p' : 'torneo1p';
     }
     if (wasOnline) {
       if (wasHost) sendWs({ type: 'end_match' });
@@ -4297,6 +4412,7 @@
     state.role = 'host';
     if (resetToCpu) {
       state.mode = 'cpu';
+      if (state.menuMode === 'online') state.menuMode = 'cpu';
       updateNativeTitleMenu();
     }
     refreshLobbyUI();
@@ -4561,6 +4677,12 @@
           resetMatchRuntimeCounters();
           state.startingMatchUntil = performance.now() + 1500;
           state.snapBuffer.length = 0;
+          state.lastGoalFx = null;
+          state.goalContinueAt = 0;
+          state._goalRestartingUntil = 0;
+          state._prevBallState = 0;
+          state._goalLimitReached = false;
+          state._timeEndReached = false;
           sendMyLook();
           closeLobby();
           goToLayout('partita');
@@ -5040,12 +5162,32 @@
         state.exitMenuOpen = false;
         state._suddenDeathRound = false;
         state._matchEndedPendingWin = false;
+        state.lastGoalFx = null;
+        state.goalContinueAt = 0;
+        state._goalRestartingUntil = 0;
+        state._prevBallState = 0;
+        state._goalLimitReached = false;
+        state._goalLimitWinAt = 0;
+        state._timeEndReached = false;
+        state._timeEndWinAt = 0;
+        state._overtimeNotified = false;
         if (!(state.tournament && state.tournament.active)) {
           state.toastText = '';
           state.toastUntil = 0;
           if (prevL === 'win' || !(state.mode === 'online' && state.peerConnected)) {
             state.celebration = null;
           }
+        }
+      } else if (rt.ja.name === 'partita' && prevL === 'win') {
+        if (state._inRoundAdvance) {
+          state._inRoundAdvance = false;
+        } else if (!state._roundNextTimer && !(state.tournament && state.tournament.status === 'playing') && state.mode !== 'online') {
+          // Direct rematch from win screen via C2 button: wipe previous match scores/rounds cleanly
+          state.currentRound = 1;
+          state.round0 = 0;
+          state.round1 = 0;
+          state._suddenDeathRound = false;
+          resetMatchRuntimeCounters();
         }
       }
       p2Drag.active = false;
@@ -5091,7 +5233,7 @@
 
       const isTourP2Turn = Boolean(state.tournament && state.tournament.active && state.tournament.activeTurn === 'p2');
       const myN = isTourP2Turn ? (state.p2Name || 'J2') : (state.playerName || (state.mode === 'cpu' ? 'TÚ' : 'J1'));
-      const oppN = (state.tournament && state.tournament.active && !state.roomPlayers.some((p) => p.team === 1))
+      const oppN = (state.tournament && state.tournament.active && (state.mode !== 'online' || !state.roomPlayers.some((p) => p.team === 1)))
         ? state.tournament.oppName
         : ((state.mode === 'online' && state.peerLook && state.peerLook.name)
           ? state.peerLook.name
@@ -5387,6 +5529,7 @@
       }
       updateCpuAI(now);
       updateBotSupportAI(now);
+      enforcePitchContainment(ballObj);
 
       if (state.pitchScale > 1) {
         const lwCam = (rt && rt.O) ? rt.O : 700;
@@ -5567,6 +5710,7 @@
             state._roundNextTimer = null;
             if (state.rt && state.rt.ja && (state.rt.ja.name === 'win' || state.rt.ja.name === 'partita')) {
               resetMatchRuntimeCounters();
+              state._inRoundAdvance = true;
               if (state.rt) state.rt.Je = 1;
               state._slowMoStartedAt = 0;
               if (state.mode === 'online' && state.role === 'host') {
@@ -7197,7 +7341,7 @@
       drawGameBtn('VER SKINS ANIME (16)', 514, 44, 170, 34, 'rgba(88, 28, 135, 0.9)', '#e879f9');
       drawGameBtn(tourP.id === 'off' ? 'TORNEO: OFF' : `TORNEO: ${tourP.short.toUpperCase()}`, 514, 88, 170, 34, tourP.id !== 'off' ? 'rgba(113, 63, 18, 0.92)' : null, tourP.id !== 'off' ? '#facc15' : null);
       drawGameBtn(regP.cup, 514, 132, 170, 34, 'rgba(12, 74, 110, 0.88)', regP.color || '#38bdf8');
-      if (state.mode === 'local') {
+      if (state.mode === 'local' || state.menuMode === 'torneo2p') {
         const p2Edit = state.editingField === 'p2name';
         const p2Cur = p2Edit && (((now / 420) | 0) % 2 === 0) ? '_' : '';
         drawGameBtn(`NOMBRE J2: ${state.p2Name}${p2Cur}`, 514, 176, 170, 34, p2Edit ? 'rgba(113, 63, 18, 0.92)' : null, '#fde047');
@@ -7223,30 +7367,6 @@
       octx.font = '700 12px system-ui, sans-serif';
       octx.strokeText('Fan Game: Rodrigo Galvez', 196, 176);
       octx.fillText('Fan Game: Rodrigo Galvez', 196, 176);
-
-      // Offline 1P / 2P Local Tournament Quick Selector placed below Fan Game credits (clear of bottom-left badge)
-      if (state.mode !== 'online') {
-        const tp = getTournamentPreset();
-        const rp = getRegionPreset();
-        octx.fillStyle = tp.id !== 'off' ? 'rgba(113, 63, 18, 0.92)' : 'rgba(6, 24, 18, 0.86)';
-        octx.strokeStyle = tp.id !== 'off' ? '#facc15' : 'rgba(255,255,255,0.65)';
-        octx.lineWidth = 2;
-        octx.fillRect(90, 202, 212, 34);
-        octx.strokeRect(90, 202, 212, 34);
-        octx.fillStyle = tp.id !== 'off' ? '#fde047' : '#e2e8f0';
-        octx.font = '900 11.5px system-ui, sans-serif';
-        octx.fillText(tp.id === 'off' ? '🏆 TORNEO: OFF (TOCA)' : `🏆 TORNEO: ${tp.short.toUpperCase()}`, 196, 223);
-        if (state.tournamentIdx > 0) {
-          octx.fillStyle = 'rgba(12, 74, 110, 0.90)';
-          octx.strokeStyle = rp.color || '#38bdf8';
-          octx.lineWidth = 1.6;
-          octx.fillRect(90, 240, 212, 26);
-          octx.strokeRect(90, 240, 212, 26);
-          octx.fillStyle = '#ffffff';
-          octx.font = '800 10px system-ui, sans-serif';
-          octx.fillText(`🌍 ${rp.cup}`, 196, 257);
-        }
-      }
       octx.restore();
     }
 
