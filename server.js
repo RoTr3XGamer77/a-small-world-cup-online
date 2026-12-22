@@ -247,18 +247,31 @@ setInterval(() => {
   const now = Date.now();
   let changed = false;
   for (const [code, room] of rooms.entries()) {
-    if (now >= room.expiresAt) {
-      broadcastToRoom(room, { type: 'room_expired', code });
-      if (room.host) { room.host._roomCode = null; room.host._role = null; room.host._peerId = null; }
+    if (now >= room.expiresAt || !room.host || room.host.destroyed || !room.host.writable) {
+      if (room.host && !room.host.destroyed && room.host.writable) {
+        broadcastToRoom(room, { type: 'room_expired', code });
+      }
+      if (room.host) { room.host._roomCode = null; room.host._role = null; room.host._peerId = null; room.host._inMatch = false; }
       for (const g of room.guests.values()) {
-        g._roomCode = null; g._role = null; g._peerId = null;
+        if (g && !g.destroyed && g.writable && now >= room.expiresAt) {
+          sendWs(g, { type: 'room_expired', code });
+        }
+        if (g) { g._roomCode = null; g._role = null; g._peerId = null; g._inMatch = false; }
       }
       rooms.delete(code);
       changed = true;
+      continue;
+    }
+    for (const [gid, gs] of room.guests.entries()) {
+      if (!gs || gs.destroyed || !gs.writable) {
+        room.guests.delete(gid);
+        room.players.delete(gid);
+        changed = true;
+      }
     }
   }
   if (changed) broadcastRoomsList();
-}, 30000);
+}, 15000);
 
 function generateRoomCode() {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -460,7 +473,8 @@ function handleMessage(socket, rawText) {
       }
       cleanupClient(socket);
       const peerId = 'g_' + crypto.randomBytes(4).toString('hex');
-      const playerName = String(msg.playerName || 'Jugador').slice(0, 12);
+      const rawLookName = msg.look && msg.look.name ? String(msg.look.name).trim() : '';
+      const playerName = (rawLookName || String(msg.playerName || 'Jugador')).slice(0, 12);
       const playerInfo = {
         id: peerId,
         name: playerName,

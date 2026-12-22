@@ -114,6 +114,17 @@
   const JERSEY_PRESETS = ['lisa', 'franja', 'vertical', 'cruz', 'banda', 'pecho', 'estrella', 'degradado'];
   const SHORTS_PRESETS = ['liso', 'raya', 'doble', 'borde', 'rayas', 'camo', 'oro', 'neon'];
   const HAIR_PRESETS = ['clasico', 'cresta', 'coletas', 'melena', 'coleta', 'trenza', 'puntas', 'moño', 'retro', 'rapado'];
+  const ANIME_PRESETS = [
+    { id: 'none', label: 'NINGUNO', t0s: null, t0p: null, tone: null, badge: null },
+    { id: 'goku', label: 'GOKU', t0s: [249, 115, 22], t0p: [29, 78, 216], tone: [255, 222, 188], badge: '#f97316' },
+    { id: 'naruto', label: 'NARUTO', t0s: [249, 115, 22], t0p: [24, 24, 27], tone: [255, 222, 188], badge: '#facc15' },
+    { id: 'luffy', label: 'LUFFY', t0s: [220, 38, 38], t0p: [37, 99, 235], tone: [244, 194, 150], badge: '#ef4444' },
+    { id: 'gojo', label: 'GOJO', t0s: [30, 27, 75], t0p: [15, 23, 42], tone: [255, 232, 220], badge: '#38bdf8' },
+    { id: 'tanjiro', label: 'TANJIRO', t0s: [22, 163, 74], t0p: [15, 23, 42], tone: [255, 224, 192], badge: '#22c55e' },
+    { id: 'deku', label: 'DEKU', t0s: [13, 148, 136], t0p: [15, 23, 42], tone: [255, 224, 194], badge: '#4ade80' },
+    { id: 'saitama', label: 'SAITAMA', t0s: [250, 204, 21], t0p: [220, 38, 38], tone: [255, 226, 196], badge: '#fde047' },
+    { id: 'nezuko', label: 'NEZUKO', t0s: [244, 114, 182], t0p: [69, 26, 3], tone: [255, 228, 214], badge: '#f472b6' }
+  ];
   const STORAGE_KEY = 'swc_mp_settings_v1';
 
   const CAMERA_MODES_COMPAT = true;
@@ -136,9 +147,16 @@
     roomPlayers: [], // [{ id, name, team, slot, look, isHost }]
     humanSlots: new Set(), // 'team_slot' keys controlled by real online humans
     slotLooks: {}, // 'team_slot' -> look
+    slotNames: {}, // 'team_slot' -> resolved player name
     autoStartAt: 0,
     wasInPartita: false,
     startingMatchUntil: 0,
+    lastTouchTeam: -1,
+    lastTouchName: '',
+    lastGoalFx: null, // { team, scorer, x, y, startedAt, until }
+    _prevBallState: 0,
+    _ballStuckSince: 0,
+    _p1DragPtrId: null,
     exitMenuOpen: false, // false | 'dropdown' | 'confirm'
     editingField: null, // 'name' | 'code' | 'wsip' | null
     editingOpenedAt: 0,
@@ -212,6 +230,7 @@
     camMode: 'pelota', // 'pelota' | 'jugador' | 'completa'
     playerName: 'JUGADOR',
     skinIdx: 0,
+    animeIdx: 0,
     skinToneIdx: 0,
     avatarIdx: 0,
     jerseyIdx: 0,
@@ -260,6 +279,7 @@
         camMode: state.camMode,
         playerName: state.playerName,
         skinIdx: state.skinIdx,
+        animeIdx: state.animeIdx,
         skinToneIdx: state.skinToneIdx,
         avatarIdx: state.avatarIdx,
         jerseyIdx: state.jerseyIdx,
@@ -300,6 +320,7 @@
       if (CAM_PRESETS.indexOf(s.camMode) !== -1) state.camMode = s.camMode;
       if (typeof s.playerName === 'string' && s.playerName.trim()) state.playerName = s.playerName.trim().slice(0, 12);
       if (typeof s.skinIdx === 'number' && SKIN_PRESETS[s.skinIdx]) state.skinIdx = s.skinIdx;
+      if (typeof s.animeIdx === 'number' && ANIME_PRESETS[s.animeIdx]) state.animeIdx = s.animeIdx;
       if (typeof s.skinToneIdx === 'number' && SKIN_TONES[s.skinToneIdx]) state.skinToneIdx = s.skinToneIdx;
       if (typeof s.avatarIdx === 'number' && AVATAR_PRESETS[s.avatarIdx]) state.avatarIdx = s.avatarIdx;
       if (typeof s.jerseyIdx === 'number' && JERSEY_PRESETS[s.jerseyIdx]) state.jerseyIdx = s.jerseyIdx;
@@ -332,7 +353,7 @@
             if (team === 1 && !state.allowP2Impulse) return; // Replaced by enhanced per-player CPU AI
           } else if (state.mode === 'local') {
             if (team === 1 && !state.allowP2Impulse) return;
-            if (team === 0 && state.suppressP1Touch) return;
+            if (team === 0 && state.suppressP1Touch && !p2Drag.active) return;
           } else if (state.mode === 'online') {
             if (state.role === 'host') {
               if (team === 1 && !state.allowP2Impulse) return;
@@ -382,6 +403,36 @@
         const l = rt.Bd[i];
         if (l && l.name) state.layouts[l.name] = l;
       }
+    }
+    if (!rt._swcSetSizeHooked && typeof rt.setSize === 'function') {
+      rt._swcSetSizeHooked = true;
+      const origSetSize = rt.setSize;
+      rt.setSize = function (a, f, q) {
+        const natDpr = window.devicePixelRatio || window.webkitDevicePixelRatio || 1;
+        if (a > 0 && f > 0 && !this.tQ) {
+          // Keep devicePixelRatio >= minDpr consistently (do NOT revert it!) so Construct 2's Gb() pointer transform stays 1:1 with canvas pixels on mobile/small screens
+          const minDpr = Math.max(natDpr, 702 / Math.max(1, a), 402 / Math.max(1, f));
+          this.devicePixelRatio = Math.min(2.75, minDpr);
+        } else {
+          this.devicePixelRatio = natDpr;
+        }
+        const res = origSetSize.call(this, a, f, q);
+        if (!this.tQ) {
+          if (this.O < this.xb || this.N < this.wb) {
+            this.O = this.xb || 700;
+            this.N = this.wb || 400;
+            this.Jc = false;
+            this.ga = true;
+          }
+          if (this.O > 0 && this.N > 0 && this.width > 0 && this.height > 0) {
+            this.ji = Math.min(this.width / this.O, this.height / this.N);
+          }
+        }
+        return res;
+      };
+      try {
+        rt.setSize(window.innerWidth || 700, window.innerHeight || 400, true);
+      } catch (_) { }
     }
     return rt;
   }
@@ -435,6 +486,9 @@
         state.slotLooks[key] = p.look;
       } else if (p.name) {
         state.slotLooks[key] = { name: p.name };
+      }
+      if (p.name && (!state.slotLooks[key] || !state.slotLooks[key].name)) {
+        state.slotLooks[key] = Object.assign({}, state.slotLooks[key] || {}, { name: p.name });
       }
       if (p.id === state.myPeerId) {
         state.myTeam = p.team;
@@ -774,18 +828,19 @@
     if (typeof Rg !== 'undefined' && Rg.prototype && Rg.prototype.r && Rg.prototype.r.CallFunction && !state.origCallFunction) {
       state.origCallFunction = Rg.prototype.r.CallFunction;
       Rg.prototype.r.CallFunction = function (fnName, params) {
-        const isCreateP2 = fnName === 'createPlayer' && params && params[0] === 1 &&
-          state.pitchScale > 1 && !(state.mode === 'online' && state.role === 'guest') && !state._inSpawnExtra;
-        if (!isCreateP2) {
+        if (fnName !== 'createPlayer' || !params) {
           return state.origCallFunction.call(this, fnName, params);
         }
+        const teamArg = Number(params[0]) || 0;
         const partTypes = ['t3', 't4', 't5', 't6', 't7', 't8', 't30', 't31', 't50'];
         const prevCounts = {};
         for (let i = 0; i < partTypes.length; i++) {
           const t = state.types[partTypes[i]];
           prevCounts[partTypes[i]] = t && t.i ? t.i.length : 0;
         }
+        const slotIdxBefore = getTeamBodies(teamArg).length;
         const res = state.origCallFunction.call(this, fnName, params);
+        const needShiftP2 = teamArg === 1 && state.pitchScale > 1 && !(state.mode === 'online' && state.role === 'guest') && !state._inSpawnExtra;
         const W = Math.round(700 * (state.pitchScale || 1));
         const deltaX = W - 700;
         const extraH = (state.propScale && state.pitchScale > 1) ? (Math.round(400 * state.pitchScale) - 400) : 0;
@@ -795,8 +850,13 @@
           if (!t || !t.i) continue;
           for (let j = prevCounts[tn]; j < t.i.length; j++) {
             const inst = t.i[j];
-            state.shiftedUids.add(inst.uid);
-            movePhysicsInstCleanly(inst, inst.x + deltaX, inst.y + extraH);
+            inst._swcSpawnSlot = { team: teamArg, slot: slotIdxBefore };
+            inst._swcTeam = teamArg;
+            inst._swcSlot = slotIdxBefore;
+            if (needShiftP2) {
+              state.shiftedUids.add(inst.uid);
+              movePhysicsInstCleanly(inst, inst.x + deltaX, inst.y + extraH);
+            }
           }
         }
         return res;
@@ -805,7 +865,7 @@
   }
   hookCreatePlayer();
 
-  function spawnExtraPlayer(teamIndex, offsetX, offsetY) {
+  function spawnExtraPlayer(teamIndex, offsetX, offsetY, slotHint) {
     const t9 = state.types['t9'];
     const fnInst = t9 && t9.i && t9.i[0];
     if (!fnInst || typeof Rg === 'undefined' || !Rg.prototype || !Rg.prototype.r || !Rg.prototype.r.CallFunction) return;
@@ -817,6 +877,7 @@
       prevCounts[partTypes[i]] = t && t.i ? t.i.length : 0;
     }
 
+    const resolvedSlot = typeof slotHint === 'number' ? slotHint : getTeamBodies(teamIndex).length;
     state._inSpawnExtra = true;
     try {
       Rg.prototype.r.CallFunction.call(fnInst, 'createPlayer', [teamIndex]);
@@ -826,15 +887,21 @@
 
     const ox = offsetX || 0;
     const oy = offsetY || 0;
-    if (ox !== 0 || oy !== 0) {
-      for (let i = 0; i < partTypes.length; i++) {
-        const tn = partTypes[i];
-        const t = state.types[tn];
-        if (!t || !t.i) continue;
-        for (let j = prevCounts[tn]; j < t.i.length; j++) {
-          const inst = t.i[j];
-          state.shiftedUids.add(inst.uid);
+    for (let i = 0; i < partTypes.length; i++) {
+      const tn = partTypes[i];
+      const t = state.types[tn];
+      if (!t || !t.i) continue;
+      for (let j = prevCounts[tn]; j < t.i.length; j++) {
+        const inst = t.i[j];
+        inst._swcSpawnSlot = { team: teamIndex, slot: resolvedSlot };
+        inst._swcTeam = teamIndex;
+        inst._swcSlot = resolvedSlot;
+        state.shiftedUids.add(inst.uid);
+        if (teamIndex === 0) state.shiftedP1Uids.add(inst.uid);
+        if (ox !== 0 || oy !== 0) {
           movePhysicsInstCleanly(inst, inst.x + ox, inst.y + oy);
+        } else {
+          zeroPlayerVelocity(inst);
         }
       }
     }
@@ -1049,7 +1116,8 @@
     const extraH = (state.propScale && scale > 1) ? (Math.round(400 * scale) - 400) : 0;
     const p1GoalX = 80;              // Goalkeeper / player #1 right beside left goal
     const p2GoalX = W - 80;          // Goalkeeper / player #1 right beside right goal
-    const stepX = scale <= 1 ? 52 : 65;
+    const maxSquad = Math.max(state.p1Count, state.p2Count);
+    const stepX = scale <= 1 ? (maxSquad >= 4 ? 38 : 48) : (maxSquad >= 4 ? 56 : 65);
 
     // Position Team 0 (P1) cleanly beside left goal once per spawned body
     const p1Bodies = getTeamBodies(0);
@@ -1104,20 +1172,24 @@
     const p1Now = getTeamBodies(0).length;
     const p2Now = getTeamBodies(1).length;
     for (let k = p1Now; k < state.p1Count; k++) {
-      // Extra P1 teammates line up ahead of goalkeeper (who stays at p1GoalX = 80)
-      spawnExtraPlayer(0, (p1GoalX - 100) + k * stepX, extraH);
+      // Stagger vertical height slightly in 3v3/4v4/5v5 so Box2D bodies never overlap or explode at kickoff
+      const staggerY = maxSquad >= 3 ? ((k % 2 === 1) ? -22 : -4) : 0;
+      spawnExtraPlayer(0, (p1GoalX - 100) + k * stepX, extraH + staggerY, k);
     }
     for (let k = p2Now; k < state.p2Count; k++) {
-      // Extra P2 teammates line up ahead of goalkeeper (who stays at p2GoalX = W - 80)
-      spawnExtraPlayer(1, (p2GoalX - 600) - k * stepX, extraH);
+      const staggerY = maxSquad >= 3 ? ((k % 2 === 1) ? -22 : -4) : 0;
+      spawnExtraPlayer(1, (p2GoalX - 600) - k * stepX, extraH + staggerY, k);
     }
-    // Mark all spawned parts as shifted so they are never shifted again
-    if (scale > 1) {
-      ['t3', 't4', 't5', 't6', 't7', 't8', 't31', 't50'].forEach((tn) => {
-        const t = state.types[tn];
-        if (t && t.i) t.i.forEach((inst) => state.shiftedUids.add(inst.uid));
-      });
-    }
+    // Tag base slot #0 parts cleanly & mark all spawned parts shifted so they are never double-shifted
+    ['t3', 't4', 't5', 't6', 't7', 't8', 't30', 't31', 't50'].forEach((tn) => {
+      const t = state.types[tn];
+      if (t && t.i) {
+        for (let idx = 0; idx < t.i.length; idx++) {
+          const inst = t.i[idx];
+          if (scale > 1) state.shiftedUids.add(inst.uid);
+        }
+      }
+    });
   }
 
   // Smart Support Bot AI for teammate bots AND disconnected online slots (never leaves a team down)
@@ -1165,11 +1237,17 @@
 
         if (distBall < 175) {
           const toGoalAngle = Math.atan2(((265 + extraH) - ball.y), (oppGoalX - ball.x));
+          const dangerOwnZone = teamIdx === 0 ? (ball.x < 105) : (ball.x > W - 105);
           if (onAttackSide) {
             // Drive straight through the ball toward the opponent's goal
             tx = ball.x + Math.cos(toGoalAngle) * 18;
             ty = ball.y + Math.sin(toGoalAngle) * 18 - 6;
             power = clamp(6.0 + (1 - distBall / 175) * 2.8, 5.6, 8.8);
+          } else if (dangerOwnZone) {
+            // Own-goal prevention: clear diagonally UP and OUT toward opponent half, never back into own net
+            tx = bot.x + dir * 26;
+            ty = Math.max(95 + extraH, ball.y - 54);
+            power = clamp(5.8, 5.2, 7.6);
           } else {
             // Arc over/around the ball to get behind it on the attacking side
             tx = ball.x - dir * 34;
@@ -1266,10 +1344,17 @@
           targetY = ball.y + Math.sin(shotAng) * 20 - 8;
           power = clamp(minPow + (1 - distToBall / 175) * (maxPow - minPow), minPow, maxPow);
         } else if (!cpuOnAttackSide && distToBall < 160) {
-          // Arc over the ball to get back behind it on the right (attacking) side
-          targetX = ball.x + 34 + laneShift;
-          targetY = Math.max(120 + extraH, ball.y - 42);
-          power = clamp(minPow + 0.8, minPow, maxPow);
+          // Own-goal prevention when trapped near right goal: clear UP and toward midfield
+          if (ball.x > W - 110) {
+            targetX = cpu.x - 26;
+            targetY = Math.max(95 + extraH, ball.y - 54);
+            power = clamp(minPow + 1.2, minPow, maxPow);
+          } else {
+            // Arc over the ball to get back behind it on the right (attacking) side
+            targetX = ball.x + 34 + laneShift;
+            targetY = Math.max(120 + extraH, ball.y - 42);
+            power = clamp(minPow + 0.8, minPow, maxPow);
+          }
         } else {
           targetX = ball.x + 26 + laneShift;
           targetY = ball.y - 16;
@@ -1428,19 +1513,32 @@
     };
   }
 
+  function syncScreenGeometryNow() {
+    const rt = state.rt || ensureRuntime();
+    if (rt && typeof rt.setSize === 'function') {
+      try { rt.setSize(window.innerWidth || 700, window.innerHeight || 400, true); } catch (_) { }
+    }
+    syncOverlayRect();
+    if (state.editingField) positionInlineInput();
+  }
+  window.addEventListener('resize', syncScreenGeometryNow);
+  window.addEventListener('orientationchange', () => {
+    setTimeout(syncScreenGeometryNow, 80);
+    setTimeout(syncScreenGeometryNow, 320);
+  });
+
   function clientToGame(clientX, clientY) {
     const s = clientToScreen(clientX, clientY);
     const rt = ensureRuntime();
-    if (rt && rt.ja && rt.ja.name === 'partita' && state.pitchScale > 1) {
-      const sc = rt.ja.V && rt.ja.V[0] ? rt.ja.V[0].scale : 1;
-      const scrollX = rt.ja.scrollX || (350 * state.pitchScale);
-      const scrollY = rt.ja.scrollY || 200;
-      return {
-        x: scrollX + (s.x - s.lw / 2) / sc,
-        y: scrollY + (s.y - s.lh / 2) / sc
-      };
-    }
-    return { x: s.x, y: s.y };
+    if (!rt || !rt.ja) return { x: s.x, y: s.y };
+    const layer = rt.ja.V && rt.ja.V[0];
+    const sc = (rt.ja.name === 'partita' && state.pitchScale > 1 && layer) ? (layer.scale || 1) : 1;
+    const scrollX = rt.ja.scrollX || (rt.ja.name === 'partita' ? (350 * (state.pitchScale || 1)) : 350);
+    const scrollY = rt.ja.scrollY || 200;
+    return {
+      x: scrollX + (s.x - s.lw / 2) / sc,
+      y: scrollY + (s.y - s.lh / 2) / sc
+    };
   }
 
   // =========================================================================
@@ -1650,7 +1748,28 @@
     sendMyLook();
   }
 
+  function cycleAnime() {
+    state.animeIdx = (state.animeIdx + 1) % ANIME_PRESETS.length;
+    saveSettings();
+    sendMyLook();
+  }
+
+  function getActiveAnime() {
+    return ANIME_PRESETS[state.animeIdx] || ANIME_PRESETS[0];
+  }
+
   function getActiveSkin() {
+    const an = getActiveAnime();
+    if (an && an.id !== 'none' && an.t0s) {
+      return {
+        id: 'anime_' + an.id,
+        label: an.label,
+        t0s: an.t0s,
+        t0p: an.t0p || [255, 255, 255],
+        t1s: [220, 38, 38],
+        t1p: [255, 255, 255]
+      };
+    }
     const base = SKIN_PRESETS[state.skinIdx] || SKIN_PRESETS[0];
     if (base.id === 'custom') {
       return {
@@ -2206,6 +2325,7 @@
         if (pt.y >= 116 && pt.y <= 152) { cycleShorts(); return; }
         if (pt.y >= 166 && pt.y <= 202) { cycleHair(); return; }
         if (pt.y >= 216 && pt.y <= 252) { cycleAvatar(); return; }
+        if (pt.y >= 266 && pt.y <= 302) { cycleAnime(); return; }
       }
       return;
     }
@@ -2233,12 +2353,13 @@
     const rt = ensureRuntime();
     if (!rt || !rt.ja || rt.ja.name !== 'titolo') return;
     const xy = getEventClientXY(e);
-    const pt = clientToGame(xy.x, xy.y);
+    const sPt = clientToScreen(xy.x, xy.y);
+    const pt = { x: 350 + (sPt.x - sPt.lw / 2), y: 200 + (sPt.y - sPt.lh / 2) };
 
     if (state.tournament && state.tournament.overlayOpen) {
       const lwT = (rt && rt.O) ? rt.O : 700;
       const lhT = (rt && rt.N) ? rt.N : 400;
-      const normT = { x: pt.x * (700 / lwT), y: pt.y * (400 / lhT) };
+      const normT = { x: sPt.x * (700 / lwT), y: sPt.y * (400 / lhT) };
       e.stopImmediatePropagation();
       e.stopPropagation();
       e.preventDefault();
@@ -2251,8 +2372,8 @@
     if (state.lobbyOpen) {
       const lwL = (rt && rt.O) ? rt.O : 700;
       const lhL = (rt && rt.N) ? rt.N : 400;
-      const normX = pt.x * (700 / lwL);
-      const normY = pt.y * (400 / lhL);
+      const normX = sPt.x * (700 / lwL);
+      const normY = sPt.y * (400 / lhL);
       const isTextFieldTap =
         (state.hubTab === 'perfil' && normX >= 36 && normX <= 246 && normY >= 292 && normY <= 328) ||
         (state.hubTab === 'sala' && !state.roomCode && !state.creatingRoomConfig && normX >= 28 && normX <= 214 && normY >= 170 && normY <= 204) ||
@@ -2260,8 +2381,8 @@
       e.stopImmediatePropagation();
       e.stopPropagation();
       if (!isTextFieldTap) e.preventDefault();
-      if (shouldFireMenuTap(e, pt)) {
-        handleNativeOnlineHubClick(pt);
+      if (shouldFireMenuTap(e, sPt)) {
+        handleNativeOnlineHubClick(sPt);
       }
       return true;
     }
@@ -2297,7 +2418,7 @@
         if (shouldFireMenuTap(e, pt)) cycleCamMode();
         return true;
       }
-      // Left-side in-canvas arcade buttons on Settings screen
+      // Left-side in-canvas arcade buttons on Settings screen (includes ANIME skin selector)
       if (pt.x >= 18 && pt.x <= 194) {
         const hitLeft = (fn) => {
           e.stopImmediatePropagation();
@@ -2305,24 +2426,25 @@
           e.preventDefault();
           if (shouldFireMenuTap(e, pt)) fn();
         };
-        if (pt.y >= 84 && pt.y <= 110) { hitLeft(cycleSkin); return true; }
-        if (pt.y >= 114 && pt.y <= 140) { hitLeft(cycleSkinTone); return true; }
-        if (pt.y >= 144 && pt.y <= 170) { hitLeft(cycleJersey); return true; }
-        if (pt.y >= 174 && pt.y <= 200) { hitLeft(cycleShorts); return true; }
-        if (pt.y >= 204 && pt.y <= 230) { hitLeft(cycleHair); return true; }
-        if (pt.y >= 234 && pt.y <= 260) { hitLeft(cycleAvatar); return true; }
-        if (pt.y >= 264 && pt.y <= 290) { hitLeft(cycleJ2Invert); return true; }
-        if (pt.y >= 294 && pt.y <= 320) {
+        if (pt.y >= 78 && pt.y <= 102) { hitLeft(cycleSkin); return true; }
+        if (pt.y >= 105 && pt.y <= 129) { hitLeft(cycleAnime); return true; }
+        if (pt.y >= 132 && pt.y <= 156) { hitLeft(cycleSkinTone); return true; }
+        if (pt.y >= 159 && pt.y <= 183) { hitLeft(cycleJersey); return true; }
+        if (pt.y >= 186 && pt.y <= 210) { hitLeft(cycleShorts); return true; }
+        if (pt.y >= 213 && pt.y <= 237) { hitLeft(cycleHair); return true; }
+        if (pt.y >= 240 && pt.y <= 264) { hitLeft(cycleAvatar); return true; }
+        if (pt.y >= 267 && pt.y <= 291) { hitLeft(cycleJ2Invert); return true; }
+        if (pt.y >= 294 && pt.y <= 318) {
           e.stopImmediatePropagation();
           e.stopPropagation();
-          if (shouldFireMenuTap(e, pt)) editPlayerName({ x: 18, y: 294, w: 176, h: 26 });
+          if (shouldFireMenuTap(e, pt)) editPlayerName({ x: 18, y: 294, w: 176, h: 24 });
           return true;
         }
-        if (SKIN_PRESETS[state.skinIdx].id === 'custom' && pt.y >= 324 && pt.y <= 350) {
+        if (SKIN_PRESETS[state.skinIdx].id === 'custom' && pt.y >= 321 && pt.y <= 345) {
           hitLeft(() => { colorInput1.value = rgbToHex(state.customColors.t0s); colorInput1.click(); });
           return true;
         }
-        if (pt.y >= 354 && pt.y <= 380) { hitLeft(cyclePropScale); return true; }
+        if (pt.y >= 348 && pt.y <= 378) { hitLeft(cyclePropScale); return true; }
       }
       return false;
     }
@@ -2743,14 +2865,30 @@
     rebuildHumanSlots(state.roomPlayers);
   }
 
+  const PEER_ICE_CFG = {
+    debug: 0,
+    config: {
+      iceServers: [
+        { urls: 'stun:stun.l.google.com:19302' },
+        { urls: 'stun:stun1.l.google.com:19302' }
+      ]
+    }
+  };
+
   function sendNet(obj) {
+    const isStateSnap = obj && obj.type === 'state';
     if (state.netKind === 'p2p') {
       if (state.role === 'host') {
         for (const conn of state.p2pConns.values()) {
-          if (conn && conn.open) try { conn.send(obj); } catch (_) { }
+          if (conn && conn.open) {
+            if (isStateSnap && conn.dataChannel && conn.dataChannel.bufferedAmount > 40960) continue;
+            try { conn.send(obj); } catch (_) { }
+          }
         }
         if (state.p2pConn && state.p2pConn.open && !state.p2pConns.size) {
-          try { state.p2pConn.send(obj); } catch (_) { }
+          if (!(isStateSnap && state.p2pConn.dataChannel && state.p2pConn.dataChannel.bufferedAmount > 40960)) {
+            try { state.p2pConn.send(obj); } catch (_) { }
+          }
         }
       } else if (state.p2pConn && state.p2pConn.open) {
         try { state.p2pConn.send(obj); } catch (_) { }
@@ -2758,6 +2896,7 @@
       return;
     }
     if (state.ws && state.ws.readyState === WebSocket.OPEN) {
+      if (isStateSnap && state.ws.bufferedAmount > 65536) return;
       state.ws.send(JSON.stringify(obj));
     }
   }
@@ -2905,7 +3044,7 @@
     cleanupP2P();
     const code = genP2PCode();
     setStatusMsg('creando sala...');
-    const peer = new window.Peer('swc-' + code, { debug: 0 });
+    const peer = new window.Peer('swc-' + code, PEER_ICE_CFG);
     state.p2pPeer = peer;
     peer.on('open', () => {
       state.mode = 'online';
@@ -3044,7 +3183,7 @@
     }
     cleanupP2P();
     setStatusMsg('conectando a sala ' + code + '...');
-    const peer = new window.Peer({ debug: 0 });
+    const peer = new window.Peer(PEER_ICE_CFG);
     state.p2pPeer = peer;
     peer.on('open', () => {
       const conn = peer.connect('swc-' + code, { reliable: false });
@@ -3122,11 +3261,13 @@
 
   function getMyLook() {
     const skin = getActiveSkin();
+    const an = getActiveAnime();
     return {
       name: state.playerName || 'JUGADOR',
       t0s: skin.t0s,
       t0p: skin.t0p,
-      st: state.skinToneIdx,
+      an: state.animeIdx || 0,
+      st: (an && an.id !== 'none' && an.tone) ? -1 : state.skinToneIdx,
       av: state.avatarIdx,
       js: state.jerseyIdx,
       sh: state.shortsIdx,
@@ -3486,6 +3627,11 @@
     state._overtimeNotified = false;
     state._matchEndedPendingWin = false;
     state._prevBallPos = null;
+    state.lastTouchTeam = -1;
+    state.lastTouchName = '';
+    state.lastGoalFx = null;
+    state._prevBallState = 0;
+    state._ballStuckSince = 0;
     state.lastSentVarsJson = '';
     state.shiftedUids.clear();
     state.shiftedPitchUids.clear();
@@ -4024,9 +4170,12 @@
         const t = state.types[SYNC_TYPES[i]];
         if (!t || !t.i) { o.push([]); continue; }
         const list = [];
+        const hiPrec = i <= 2; // Ball & torso keep 0.5px precision; limbs quantize cleanly to reduce 4v4/5v5 packet size
         for (let j = 0; j < t.i.length; j++) {
           const inst = t.i[j];
-          list.push(Math.round(inst.x * 10) / 10, Math.round(inst.y * 10) / 10, Math.round(inst.q * 100) / 100);
+          const rx = hiPrec ? (Math.round(inst.x * 2) / 2) : Math.round(inst.x);
+          const ry = hiPrec ? (Math.round(inst.y * 2) / 2) : Math.round(inst.y);
+          list.push(rx, ry, Math.round(inst.q * 100) / 100);
         }
         o.push(list);
       }
@@ -4109,9 +4258,27 @@
     if (t4Type && t4Type.i && t4Type.i.length >= 2 && t4Type.i.length < hostT4Count) {
       const p1Now = getTeamBodies(0).length;
       const p2Now = getTeamBodies(1).length;
-      for (let k = p1Now; k < state.p1Count; k++) spawnExtraPlayer(0, 0, 0);
-      for (let k = p2Now; k < state.p2Count; k++) spawnExtraPlayer(1, 0, 0);
+      for (let k = p1Now; k < state.p1Count; k++) spawnExtraPlayer(0, 0, 0, k);
+      for (let k = p2Now; k < state.p2Count; k++) spawnExtraPlayer(1, 0, 0, k);
     }
+
+    // Disable Pin/Physics fighting on auxiliary face/hair sprites (t30, t31, t50) on Guest in 4v4/5v5
+    ['t30', 't31', 't50'].forEach((tn) => {
+      const at = state.types[tn];
+      if (at && at.i) {
+        for (let k = 0; k < at.i.length; k++) {
+          const ai = at.i[k];
+          if (ai && ai.X) {
+            for (let x = 0; x < ai.X.length; x++) {
+              if (ai.X[x] && ai.X[x].enabled && ai.X[x].body) {
+                ai.X[x].enabled = false;
+                try { if (typeof ai.X[x].body.Ef === 'function') ai.X[x].body.Ef(false); } catch (_) { }
+              }
+            }
+          }
+        }
+      }
+    });
 
     // Adaptive 48ms buffered interpolation to absorb Wi-Fi jitter on mobile devices smoothly
     const renderTime = now - 48;
@@ -4166,6 +4333,7 @@
           inst.q = lerpAngle(aq, bq, clamp(alpha, 0, 1));
         }
         if (typeof inst.Na === 'function') inst.Na();
+        if (typeof inst.ua === 'function') inst.ua();
       }
     }
   }
@@ -4440,6 +4608,61 @@
           }
           state._prevBallPos = { x: ballObj.x, y: ballObj.y };
 
+          // Track closest touching player for Goal Scorer attribution & safeguard OOB stuck ball
+          const allBForTouch = getTeamBodies(0).concat(getTeamBodies(1));
+          let nearestDistTouch = 36;
+          for (let bi = 0; bi < allBForTouch.length; bi++) {
+            const tb = allBForTouch[bi];
+            const d = Math.hypot(tb.x - ballObj.x, tb.y - ballObj.y);
+            if (d < nearestDistTouch) {
+              nearestDistTouch = d;
+              const tm = tb.rb ? tb.rb[2] : 0;
+              const teamBodies = getTeamBodies(tm);
+              const sl = Math.max(0, teamBodies.indexOf(tb));
+              const look = state.slotLooks[`${tm}_${sl}`];
+              state.lastTouchTeam = tm;
+              state.lastTouchName = state.mode === 'online'
+                ? ((state.myTeam === tm && state.mySlot === sl) ? (state.playerName || 'JUGADOR') : ((look && look.name) || (tm === 0 ? `AZUL #${sl + 1}` : `ROJO #${sl + 1}`)))
+                : (tm === 0 ? (teamBodies.length > 1 ? `${state.playerName || 'J1'} #${sl + 1}` : (state.playerName || 'J1')) : (state.mode === 'cpu' ? `CPU #${sl + 1}` : `J2 #${sl + 1}`));
+            }
+          }
+
+          if (ballObj.rb[3] === 0 && !state._goalLimitReached && !state._timeEndReached) {
+            const pS = state.pitchScale || 1;
+            const Wb = Math.round(700 * pS);
+            const Hb = (state.propScale && pS > 1) ? Math.round(400 * pS) : 400;
+            const isOOB = ballObj.x < -58 || ballObj.x > Wb + 58 || ballObj.y < -150 || ballObj.y > Hb + 90;
+            if (isOOB) {
+              if (!state._ballStuckSince) state._ballStuckSince = now;
+              else if (now - state._ballStuckSince > 1500) {
+                state._ballStuckSince = 0;
+                movePhysicsInstCleanly(ballObj, Wb / 2, Math.round(Hb * 0.45));
+              }
+            } else {
+              state._ballStuckSince = 0;
+            }
+          }
+
+          // Trigger retro goal burst animation cleanly once per goal transition
+          const curBallGoalState = ballObj.rb[3] || 0;
+          if (curBallGoalState !== 0 && state._prevBallState === 0) {
+            const pS = state.pitchScale || 1;
+            const Wb = Math.round(700 * pS);
+            const scoringTeam = ballObj.x > Wb / 2 ? 0 : 1;
+            const scorer = (state.lastTouchTeam === scoringTeam && state.lastTouchName)
+              ? state.lastTouchName
+              : (scoringTeam === 0 ? (state.playerName || 'AZUL') : (state.mode === 'cpu' ? 'CPU' : 'ROJO'));
+            state.lastGoalFx = {
+              team: scoringTeam,
+              scorer,
+              x: ballObj.x,
+              y: ballObj.y,
+              startedAt: now,
+              until: now + 2200
+            };
+          }
+          state._prevBallState = curBallGoalState;
+
           // rb[7] = tick interval in seconds (1.0 = 1°/s); rb[5] = duration limit!
           ballObj.rb[7] = 1;
           if ((Number(getVar('tempoRecupero')) || 0) !== 0) {
@@ -4564,6 +4787,8 @@
       updateBotSupportAI(now);
 
       if (state.pitchScale > 1) {
+        const lwCam = (rt && rt.O) ? rt.O : 700;
+        const lhCam = (rt && rt.N) ? rt.N : 400;
         const W = 700 * state.pitchScale;
         const extraH = state.propScale ? (Math.round(400 * state.pitchScale) - 400) : 0;
         const H = 400 + extraH;
@@ -4574,7 +4799,7 @@
           : getClosestPlayerBody(myTeam);
 
         if (state.camMode === 'completa') {
-          const fullScale = 1 / state.pitchScale;
+          const fullScale = Math.min(lwCam / W, lhCam / H) * 0.96;
           if (rt.ja.V && rt.ja.V[0] && Math.abs(rt.ja.V[0].scale - fullScale) > 0.01) {
             rt.ja.V[0].scale = fullScale;
           }
@@ -4594,13 +4819,13 @@
             targetX = ball ? (myPlayer ? ball.x * 0.72 + myPlayer.x * 0.28 : ball.x) : W / 2;
             targetY = ball ? (myPlayer ? ball.y * 0.72 + myPlayer.y * 0.28 : ball.y) : H / 2;
           }
-          const halfViewX = 350 / camScale;
-          targetX = clamp(targetX, halfViewX, W - halfViewX);
+          const halfViewX = (lwCam / 2) / camScale;
+          targetX = clamp(targetX, halfViewX, Math.max(halfViewX, W - halfViewX));
           const curX = rt.ja.scrollX || targetX;
           rt.ja.scrollX = curX + (targetX - curX) * 0.14;
           if (extraH > 0) {
-            const halfViewY = 200 / camScale;
-            targetY = clamp(targetY, halfViewY, H - halfViewY);
+            const halfViewY = (lhCam / 2) / camScale;
+            targetY = clamp(targetY, halfViewY, Math.max(halfViewY, H - halfViewY));
             const curY = rt.ja.scrollY || targetY;
             rt.ja.scrollY = curY + (targetY - curY) * 0.14;
           } else {
@@ -4721,7 +4946,8 @@
       applyHostSnapshot(now);
     }
 
-    if (state.mode === 'online' && state.role === 'host' && state.peerConnected && now - lastNetSend > 20) {
+    const netSendInterval = (state.p1Count + state.p2Count >= 6) ? 28 : 20;
+    if (state.mode === 'online' && state.role === 'host' && state.peerConnected && now - lastNetSend > netSendInterval) {
       if (now < state.startingMatchUntil && rt.ja.name === 'titolo') {
         // Skip sending stale l:'titolo' while Host is transitioning into partita
       } else {
@@ -4872,6 +5098,191 @@
     } else if (styleName === 'rapado') {
       octx.fillStyle = 'rgba(15,23,42,0.55)';
       octx.fillRect(-9, -9, 18, 4);
+    }
+    octx.restore();
+  }
+
+  // Retro Pixel-Art Anime Outfits & Heads aligned authentically to Construct 2 blocky character sprites
+  function drawAnimeBodyRetro(x, y, q, w, h, animeId) {
+    if (!animeId || animeId === 'none') return;
+    octx.save();
+    octx.translate(x, y);
+    octx.rotate(q || 0);
+    if (animeId === 'goku') {
+      // Dark-blue undershirt V-neck + belt sash + kanji chest badge
+      octx.fillStyle = '#1d4ed8';
+      octx.fillRect(-5, -h / 2, 10, 5);
+      octx.fillRect(-w / 2, 2, w, 4);
+      octx.fillStyle = '#f8fafc';
+      octx.fillRect(3, -5, 4, 4);
+    } else if (animeId === 'naruto') {
+      // Black collar/shoulders + center zipper + Konoha swirl on chest
+      octx.fillStyle = '#18181b';
+      octx.fillRect(-w / 2, -h / 2, w, 6);
+      octx.fillStyle = '#f8fafc';
+      octx.fillRect(-1, -h / 2 + 5, 2, h - 8);
+      octx.fillStyle = '#ef4444';
+      octx.fillRect(3, -3, 3, 3);
+    } else if (animeId === 'luffy') {
+      // Open red vest showing chest X-scar + yellow waist sash
+      octx.fillStyle = '#f4c296';
+      octx.fillRect(-4, -h / 2, 8, h - 4);
+      octx.fillStyle = '#991b1b';
+      octx.fillRect(-2, -6, 4, 2);
+      octx.fillRect(-2, -2, 4, 2);
+      octx.fillStyle = '#facc15';
+      octx.fillRect(-w / 2, 2, w, 5);
+    } else if (animeId === 'gojo') {
+      // Sleek high-collar Sorcerer coat + silver button
+      octx.fillStyle = '#1e1b4b';
+      octx.fillRect(-w / 2, -h / 2, w, h - 4);
+      octx.fillStyle = '#0f172a';
+      octx.fillRect(-4, -h / 2 - 2, 8, 5);
+      octx.fillStyle = '#facc15';
+      octx.fillRect(2, -4, 3, 3);
+    } else if (animeId === 'tanjiro') {
+      // Iconic green & black pixel checkerboard haori over uniform
+      for (let gx = -w / 2; gx < w / 2 - 1; gx += 5) {
+        for (let gy = -h / 2; gy < h / 2 - 4; gy += 5) {
+          const isBlack = ((Math.floor((gx + 15) / 5) + Math.floor((gy + 15) / 5)) % 2) === 0;
+          octx.fillStyle = isBlack ? '#0f172a' : '#16a34a';
+          octx.fillRect(gx, gy, 5, 5);
+        }
+      }
+      octx.fillStyle = '#f8fafc';
+      octx.fillRect(-w / 2, 3, w, 2);
+    } else if (animeId === 'deku') {
+      // Teal hero suit + black shoulder armor + red belt
+      octx.fillStyle = '#0f172a';
+      octx.fillRect(-w / 2, -h / 2, 4, h - 5);
+      octx.fillRect(w / 2 - 4, -h / 2, 4, h - 5);
+      octx.fillStyle = '#dc2626';
+      octx.fillRect(-w / 2, 2, w, 4);
+      octx.fillStyle = '#4ade80';
+      octx.fillRect(-5, -5, 2, 4);
+      octx.fillRect(4, -7, 2, 4);
+    } else if (animeId === 'saitama') {
+      // Bright yellow hero jumpsuit + white cape edge + red gloves/zipper collar
+      octx.fillStyle = '#f8fafc';
+      octx.fillRect(-w / 2 - 1, -h / 2, 3, h);
+      octx.fillRect(w / 2 - 2, -h / 2, 3, h);
+      octx.fillStyle = '#18181b';
+      octx.fillRect(-2, -h / 2, 4, 3);
+      octx.fillStyle = '#dc2626';
+      octx.fillRect(-w / 2, 2, w, 4);
+      octx.fillStyle = '#facc15';
+      octx.fillRect(-2, 2, 4, 4);
+    } else if (animeId === 'nezuko') {
+      // Dark brown haori lapels over pink kimono + red-white checkered sash
+      octx.fillStyle = '#451a03';
+      octx.fillRect(-w / 2, -h / 2, 5, h - 3);
+      octx.fillRect(w / 2 - 5, -h / 2, 5, h - 3);
+      octx.fillStyle = '#dc2626';
+      octx.fillRect(-w / 2 + 3, 1, w - 6, 4);
+      octx.fillStyle = '#fef08a';
+      octx.fillRect(-3, 2, 6, 2);
+    }
+    octx.restore();
+  }
+
+  function drawAnimeHeadRetro(x, y, q, animeId) {
+    if (!animeId || animeId === 'none') return;
+    octx.save();
+    octx.translate(x, y);
+    octx.rotate(q || 0);
+    if (animeId === 'goku') {
+      // Iconic multi-angle black spiky Saiyan silhouette
+      octx.fillStyle = '#0f172a';
+      octx.fillRect(-9, -11, 18, 5);
+      octx.fillRect(-13, -10, 5, 4);
+      octx.fillRect(8, -10, 5, 4);
+      octx.fillRect(-11, -15, 5, 4);
+      octx.fillRect(-2, -16, 5, 6);
+      octx.fillRect(6, -15, 5, 4);
+    } else if (animeId === 'naruto') {
+      // Spiky blonde hair + silver Konoha forehead protector
+      octx.fillStyle = '#facc15';
+      octx.fillRect(-10, -13, 20, 5);
+      octx.fillRect(-8, -16, 4, 4);
+      octx.fillRect(-1, -17, 4, 4);
+      octx.fillRect(5, -15, 4, 4);
+      octx.fillStyle = '#1e3a8a';
+      octx.fillRect(-9, -8, 18, 4);
+      octx.fillStyle = '#cbd5e1';
+      octx.fillRect(-5, -8, 10, 4);
+      octx.fillStyle = '#d97706';
+      octx.fillRect(-7, 2, 3, 1);
+      octx.fillRect(4, 2, 3, 1);
+    } else if (animeId === 'luffy') {
+      // Dark hair + iconic straw hat with red band
+      octx.fillStyle = '#0f172a';
+      octx.fillRect(-9, -8, 18, 4);
+      octx.fillStyle = '#fde047';
+      octx.fillRect(-14, -9, 28, 3);
+      octx.fillRect(-9, -15, 18, 6);
+      octx.fillStyle = '#dc2626';
+      octx.fillRect(-9, -11, 18, 2);
+      octx.fillStyle = '#991b1b';
+      octx.fillRect(3, 2, 3, 2);
+    } else if (animeId === 'gojo') {
+      // Tall white fluffy spikes + signature black blindfold with cyan pixel glint
+      octx.fillStyle = '#f8fafc';
+      octx.fillRect(-9, -14, 18, 7);
+      octx.fillRect(-11, -11, 3, 5);
+      octx.fillRect(8, -11, 3, 5);
+      octx.fillRect(-6, -17, 4, 4);
+      octx.fillRect(1, -18, 4, 5);
+      octx.fillRect(6, -16, 4, 4);
+      octx.fillStyle = '#0f172a';
+      octx.fillRect(-9, -7, 18, 6);
+      octx.fillStyle = '#38bdf8';
+      octx.fillRect(2, -5, 3, 2);
+    } else if (animeId === 'tanjiro') {
+      // Burgundy tousled hair + dark-red scar on left forehead
+      octx.fillStyle = '#7f1d1d';
+      octx.fillRect(-10, -12, 20, 6);
+      octx.fillRect(-8, -15, 5, 4);
+      octx.fillRect(2, -16, 5, 5);
+      octx.fillRect(-11, -7, 3, 7);
+      octx.fillRect(8, -7, 3, 7);
+      octx.fillStyle = '#ef4444';
+      octx.fillRect(-6, -6, 3, 3);
+      octx.fillStyle = '#f8fafc';
+      octx.fillRect(-11, 2, 2, 4);
+      octx.fillRect(9, 2, 2, 4);
+    } else if (animeId === 'deku') {
+      // Fluffy dark-green pixel curls + subtle emerald cheek freckles
+      octx.fillStyle = '#14532d';
+      octx.fillRect(-10, -13, 20, 6);
+      octx.fillRect(-12, -10, 4, 6);
+      octx.fillRect(8, -10, 4, 6);
+      octx.fillRect(-8, -16, 5, 4);
+      octx.fillRect(-1, -17, 5, 4);
+      octx.fillRect(5, -15, 4, 4);
+      octx.fillStyle = '#15803d';
+      octx.fillRect(-6, 2, 2, 2);
+      octx.fillRect(4, 2, 2, 2);
+    } else if (animeId === 'saitama') {
+      // Clean bald head + pixel shine highlight
+      octx.fillStyle = '#ffffff';
+      octx.fillRect(-5, -8, 3, 3);
+      octx.fillRect(-2, -9, 2, 2);
+    } else if (animeId === 'nezuko') {
+      // Long dark hair with orange flame tips + iconic green bamboo muzzle
+      octx.fillStyle = '#0f172a';
+      octx.fillRect(-10, -12, 20, 5);
+      octx.fillRect(-11, -7, 3, 13);
+      octx.fillRect(8, -7, 3, 13);
+      octx.fillStyle = '#f97316';
+      octx.fillRect(-11, 6, 3, 4);
+      octx.fillRect(8, 6, 3, 4);
+      octx.fillStyle = '#f472b6';
+      octx.fillRect(-8, -12, 3, 3);
+      octx.fillStyle = '#22c55e';
+      octx.fillRect(-5, 2, 10, 4);
+      octx.fillStyle = '#dc2626';
+      octx.fillRect(-7, 3, 2, 2);
+      octx.fillRect(5, 3, 2, 2);
     }
     octx.restore();
   }
@@ -5339,7 +5750,7 @@
       octx.beginPath();
       octx.arc(166, 25, 4, 0, Math.PI * 2);
       octx.fill();
-      drawGamePixelText('v83', 176, 19, 0.46, 'left', '#86efac');
+      drawGamePixelText('v84', 176, 19, 0.46, 'left', '#86efac');
 
       const netBtnLbl = state.netKind === 'p2p' ? 'red: global' : (state.netKind === 'ws' ? 'red: local / wifi' : 'red: bluetooth');
       drawGamePixelBtn(netBtnLbl, 344, 13, 200, 24, state.netKind === 'bt' ? '#c084fc' : '#38bdf8');
@@ -5665,6 +6076,9 @@
         const bobY = Math.sin(now / 260) * 2;
         const sRgb = skin.t0s || [40, 100, 170];
         const pCol = skin.t0p || [255, 255, 255];
+        const anObj = getActiveAnime();
+        const isAnime = anObj && anObj.id !== 'none';
+        const effectiveToneRgb = (isAnime && anObj.tone) ? anObj.tone : skinTone.rgb;
         // Stadium floor spotlight oval
         octx.fillStyle = 'rgba(250, 204, 21, 0.16)';
         octx.beginPath();
@@ -5677,13 +6091,18 @@
         drawTintedSprite(previewImgs.leg, cx - 11, 130, 8, 14, pCol);
         drawTintedSprite(previewImgs.leg, cx + 3, 130, 8, 14, pCol);
         drawTintedSprite(previewImgs.body, cx - 13, 106, 26, 26, sRgb);
-        drawTintedSprite(previewImgs.arm, cx - 18, 108, 8, 20, skinTone.rgb || null);
-        drawTintedSprite(previewImgs.arm, cx + 10, 108, 8, 20, skinTone.rgb || null);
-        drawTintedSprite(previewImgs.head, cx - 10, 90, 20, 20, skinTone.rgb);
-        if (hair === 'clasico') drawTintedSprite(previewImgs.hair, cx - 10, 87, 20, 20, null);
-        else drawCustomHair(cx, 100, 0, hair);
-        drawCustomJersey(cx, 119, 0, 22, 24, jersey, 'rgba(255,255,255,0.9)');
-        drawCustomShorts(cx, 121, 0, 22, 24, shorts, '#facc15');
+        drawTintedSprite(previewImgs.arm, cx - 18, 108, 8, 20, effectiveToneRgb || null);
+        drawTintedSprite(previewImgs.arm, cx + 10, 108, 8, 20, effectiveToneRgb || null);
+        drawTintedSprite(previewImgs.head, cx - 10, 90, 20, 20, effectiveToneRgb);
+        if (isAnime) {
+          drawAnimeBodyRetro(cx, 119, 0, 22, 24, anObj.id);
+          drawAnimeHeadRetro(cx, 100, 0, anObj.id);
+        } else {
+          if (hair === 'clasico') drawTintedSprite(previewImgs.hair, cx - 10, 87, 20, 20, null);
+          else drawCustomHair(cx, 100, 0, hair);
+          drawCustomJersey(cx, 119, 0, 22, 24, jersey, 'rgba(255,255,255,0.9)');
+          drawCustomShorts(cx, 121, 0, 22, 24, shorts, '#facc15');
+        }
         if (avatar !== 'ninguno') {
           octx.save();
           octx.font = '15px system-ui, sans-serif';
@@ -5714,6 +6133,14 @@
         drawGamePixelBtn(`short: ${shorts}`, 478, 116, 190, 36);
         drawGamePixelBtn(`cabello: ${hair}`, 478, 166, 190, 36);
         drawGamePixelBtn(`avatar: ${avatar}`, 478, 216, 190, 36);
+        drawGamePixelBtn(
+          `anime: ${anObj.label}`,
+          478, 266, 190, 36,
+          isAnime ? (anObj.badge || '#facc15') : null,
+          isAnime ? 'rgba(113, 63, 18, 0.72)' : null,
+          null,
+          isAnime ? anObj.t0s : null
+        );
       }
 
       if (state.statusMsg) {
@@ -5740,14 +6167,20 @@
       updateNativeTitleMenu();
     }
 
+    const lwTit = (rt && rt.O) ? rt.O : 700;
+    const lhTit = (rt && rt.N) ? rt.N : 400;
+
     if (rt.ja.name === 'titolo' && (rt.ja.scrollX || 350) > 700 && !state.lobbyOpen) {
       const skin = getActiveSkin();
+      const anObj = getActiveAnime();
+      const isAnime = anObj && anObj.id !== 'none';
       const skinTone = SKIN_TONES[state.skinToneIdx] || SKIN_TONES[0];
       const avatar = AVATAR_PRESETS[state.avatarIdx] || 'ninguno';
       const jersey = JERSEY_PRESETS[state.jerseyIdx] || 'lisa';
       const shorts = SHORTS_PRESETS[state.shortsIdx] || 'liso';
       const hair = HAIR_PRESETS[state.hairIdx] || 'clasico';
       const skinLbl = `SKIN: ${skin.label}`;
+      const animeLbl = `ANIME: ${anObj.label}`;
       const toneLbl = `PIEL: ${skinTone.label}`;
       const jerseyLbl = `CAMISA: ${jersey.toUpperCase()}`;
       const shortsLbl = `SHORT: ${shorts.toUpperCase()}`;
@@ -5755,78 +6188,86 @@
       const avLbl = `AVATAR: ${avatar === 'ninguno' ? 'NINGUNO' : avatar}`;
       const j2Lbl = `J2: ${state.j2Invert ? 'INVERTIDO' : 'NORMAL'}`;
 
-      // Native arcade-styled preview box (no outer circle, shows ONLY your own player)
+      // Native arcade-styled preview box (anchored cleanly to viewport center for all aspect ratios)
       octx.save();
+      octx.translate(lwTit / 2 - 350, lhTit / 2 - 200);
       octx.fillStyle = 'rgba(6, 24, 18, 0.88)';
-      octx.strokeStyle = '#facc15';
+      octx.strokeStyle = isAnime ? (anObj.badge || '#facc15') : '#facc15';
       octx.lineWidth = 2;
       octx.beginPath();
-      octx.roundRect ? octx.roundRect(18, 10, 176, 68, 6) : octx.rect(18, 10, 176, 68);
+      octx.roundRect ? octx.roundRect(18, 8, 176, 66, 6) : octx.rect(18, 8, 176, 66);
       octx.fill();
       octx.stroke();
 
       const cx = 106;
       const sRgb = skin.t0s || [40, 100, 170];
       const pCol = skin.t0p || [255, 255, 255];
-      const armRgb = skinTone.rgb || null;
+      const armRgb = (isAnime && anObj.tone) ? anObj.tone : (skinTone.rgb || null);
 
-      drawTintedSprite(previewImgs.leg, cx - 11, 59, 8, 14, pCol);
-      drawTintedSprite(previewImgs.leg, cx + 3, 59, 8, 14, pCol);
-      drawTintedSprite(previewImgs.body, cx - 13, 35, 26, 26, sRgb);
-      drawTintedSprite(previewImgs.arm, cx - 18, 37, 8, 20, armRgb);
-      drawTintedSprite(previewImgs.arm, cx + 10, 37, 8, 20, armRgb);
-      drawTintedSprite(previewImgs.head, cx - 10, 18, 20, 20, skinTone.rgb);
-      if (hair === 'clasico') {
-        drawTintedSprite(previewImgs.hair, cx - 10, 15, 20, 20, null);
+      drawTintedSprite(previewImgs.leg, cx - 11, 56, 8, 14, pCol);
+      drawTintedSprite(previewImgs.leg, cx + 3, 56, 8, 14, pCol);
+      drawTintedSprite(previewImgs.body, cx - 13, 32, 26, 26, sRgb);
+      drawTintedSprite(previewImgs.arm, cx - 18, 34, 8, 20, armRgb);
+      drawTintedSprite(previewImgs.arm, cx + 10, 34, 8, 20, armRgb);
+      drawTintedSprite(previewImgs.head, cx - 10, 15, 20, 20, armRgb);
+      if (isAnime) {
+        drawAnimeBodyRetro(cx, 45, 0, 22, 24, anObj.id);
+        drawAnimeHeadRetro(cx, 25, 0, anObj.id);
       } else {
-        drawCustomHair(cx, 28, 0, hair);
+        if (hair === 'clasico') {
+          drawTintedSprite(previewImgs.hair, cx - 10, 12, 20, 20, null);
+        } else {
+          drawCustomHair(cx, 25, 0, hair);
+        }
+        drawCustomJersey(cx, 45, 0, 22, 24, jersey, 'rgba(255,255,255,0.9)');
+        drawCustomShorts(cx, 47, 0, 22, 24, shorts, '#facc15');
       }
-      drawCustomJersey(cx, 48, 0, 22, 24, jersey, 'rgba(255,255,255,0.9)');
-      drawCustomShorts(cx, 50, 0, 22, 24, shorts, '#facc15');
 
       if (avatar !== 'ninguno') {
         octx.font = '15px system-ui, sans-serif';
         octx.textAlign = 'center';
         octx.textBaseline = 'middle';
-        octx.fillText(avatar, cx, 12);
+        octx.fillText(avatar, cx, 10);
       }
-      octx.restore();
 
-      const drawGameBtn = (txt, x, y, w, h, bg) => {
+      const drawGameBtn = (txt, x, y, w, h, bg, border) => {
         octx.save();
         octx.fillStyle = bg || 'rgba(6, 24, 18, 0.9)';
-        octx.strokeStyle = 'rgba(255,255,255,0.75)';
-        octx.lineWidth = 2;
+        octx.strokeStyle = border || 'rgba(255,255,255,0.75)';
+        octx.lineWidth = 1.8;
         octx.beginPath();
         octx.roundRect ? octx.roundRect(x, y, w, h, 4) : octx.rect(x, y, w, h);
         octx.fill();
         octx.stroke();
         octx.fillStyle = '#ffffff';
-        octx.font = '800 10.5px system-ui, sans-serif';
+        octx.font = '800 10px system-ui, sans-serif';
         octx.textAlign = 'center';
         octx.textBaseline = 'middle';
         octx.fillText(txt, x + w / 2, y + h / 2);
         octx.restore();
       };
-      drawGameBtn(skinLbl, 18, 84, 176, 26);
-      drawGameBtn(toneLbl, 18, 114, 176, 26);
-      drawGameBtn(jerseyLbl, 18, 144, 176, 26);
-      drawGameBtn(shortsLbl, 18, 174, 176, 26);
-      drawGameBtn(hairLbl, 18, 204, 176, 26);
-      drawGameBtn(avLbl, 18, 234, 176, 26);
-      drawGameBtn(j2Lbl, 18, 264, 176, 26);
+      drawGameBtn(skinLbl, 18, 78, 176, 24);
+      drawGameBtn(animeLbl, 18, 105, 176, 24, isAnime ? 'rgba(113, 63, 18, 0.92)' : null, isAnime ? (anObj.badge || '#facc15') : null);
+      drawGameBtn(toneLbl, 18, 132, 176, 24);
+      drawGameBtn(jerseyLbl, 18, 159, 176, 24);
+      drawGameBtn(shortsLbl, 18, 186, 176, 24);
+      drawGameBtn(hairLbl, 18, 213, 176, 24);
+      drawGameBtn(avLbl, 18, 240, 176, 24);
+      drawGameBtn(j2Lbl, 18, 267, 176, 24);
       const settNameEdit = state.editingField === 'name';
       const settCursor = settNameEdit && (((now / 420) | 0) % 2 === 0) ? '_' : '';
-      drawGameBtn(`NOMBRE: ${state.playerName}${settCursor}`, 18, 294, 176, 26, settNameEdit ? 'rgba(113, 63, 18, 0.92)' : null);
+      drawGameBtn(`NOMBRE: ${state.playerName}${settCursor}`, 18, 294, 176, 24, settNameEdit ? 'rgba(113, 63, 18, 0.92)' : null);
 
       if (skin.id === 'custom') {
-        drawGameBtn('EDITAR COLOR', 18, 324, 176, 26, rgbToHex(state.customColors.t0s));
+        drawGameBtn('EDITAR COLOR', 18, 321, 176, 24, rgbToHex(state.customColors.t0s));
       }
-      drawGameBtn(`ESCALA: ${state.propScale ? 'PROP.' : 'ANCHO'}`, 18, 354, 176, 26, state.propScale ? 'rgba(113, 63, 18, 0.9)' : null);
+      drawGameBtn(`ESCALA: ${state.propScale ? 'PROP.' : 'ANCHO'}`, 18, 348, 176, 26, state.propScale ? 'rgba(113, 63, 18, 0.9)' : null);
+      octx.restore();
     }
 
     if (rt.ja.name === 'titolo' && (rt.ja.scrollX || 350) < 500 && !state.lobbyOpen) {
       octx.save();
+      octx.translate(lwTit / 2 - 350, lhTit / 2 - 200);
       octx.textAlign = 'center';
       octx.lineWidth = 4;
       octx.strokeStyle = 'rgba(0,0,0,0.85)';
@@ -5873,15 +6314,21 @@
         if (kb.p2.charging) kb.p2.power = Math.min(250, kb.p2.power + 5);
       }
 
-      // Draw overhead player labels & aiming arrows in ALL modes (CPU, Local 2P, Online)
+      // Draw overhead player labels, anime/custom skins, active ring, goal FX & aiming arrows
+      const lwPart = (rt && rt.O) ? rt.O : 700;
+      const lhPart = (rt && rt.N) ? rt.N : 400;
       octx.save();
       if (state.pitchScale > 1 && rt.ja.V && rt.ja.V[0]) {
         const sc = rt.ja.V[0].scale || 0.88;
         const sx = rt.ja.scrollX || (350 * state.pitchScale);
         const sy = rt.ja.scrollY || 200;
-        octx.translate(350, 200);
+        octx.translate(lwPart / 2, lhPart / 2);
         octx.scale(sc, sc);
         octx.translate(-sx, -sy);
+      } else {
+        const sx0 = (rt.ja.scrollX || 350);
+        const sy0 = (rt.ja.scrollY || 200);
+        octx.translate(lwPart / 2 - sx0, lhPart / 2 - sy0);
       }
 
       if (state.mode === 'local') {
@@ -5928,17 +6375,20 @@
 
       const getPartBodyInfo = (part) => {
         if (!part) return { team: -1, slot: -1 };
+        if (part._swcSpawnSlot && typeof part._swcSpawnSlot.team === 'number') {
+          return part._swcSpawnSlot;
+        }
         if (typeof part._swcTeam === 'number' && typeof part._swcSlot === 'number') {
           return { team: part._swcTeam, slot: part._swcSlot };
         }
-        let best = null, bestD = 55;
+        let best = null, bestD = 32;
         for (let k = 0; k < allBodies.length; k++) {
           const d = Math.hypot(part.x - allBodies[k].x, part.y - allBodies[k].y);
           if (d < bestD) { bestD = d; best = allBodies[k]; }
         }
         const team = (best && best.rb) ? best.rb[2] : -1;
         const slot = team === 0 ? p1Bodies.indexOf(best) : (team === 1 ? p2Bodies.indexOf(best) : -1);
-        if (team !== -1 && slot !== -1) {
+        if (team !== -1 && slot !== -1 && (now - (state.partitaEnteredAt || 0) > 450)) {
           part._swcTeam = team;
           part._swcSlot = slot;
         }
@@ -5950,11 +6400,14 @@
         const bodies = teamIdx === 0 ? p1Bodies : p2Bodies;
         const b = bodies[slotIdx];
         if (!b) return;
-        const tone = SKIN_TONES[look.st] || SKIN_TONES[0];
+        const anObj = ANIME_PRESETS[look.an] || ANIME_PRESETS[0];
+        const isAnime = anObj && anObj.id !== 'none';
+        const tone = (isAnime && anObj.tone) ? { rgb: anObj.tone } : (SKIN_TONES[look.st] || SKIN_TONES[0]);
         const av = AVATAR_PRESETS[look.av] || 'ninguno';
         const js = JERSEY_PRESETS[look.js] || 'lisa';
         const sh = SHORTS_PRESETS[look.sh] || 'liso';
         const hr = HAIR_PRESETS[look.hr] || 'clasico';
+        const bodyRgb = (isAnime && anObj.t0s) ? anObj.t0s : look.t0s;
 
         const matchesSlot = (part) => {
           const info = getPartBodyInfo(part);
@@ -5962,23 +6415,27 @@
         };
 
         for (let i = 0; i < t50.length; i++) {
-          if (hr !== 'clasico' && matchesSlot(t50[i])) {
+          if ((isAnime || hr !== 'clasico') && matchesSlot(t50[i])) {
             t50[i].visible = false;
           }
         }
 
-        if (look.t0s) {
+        if (bodyRgb) {
           [legsL, legsR, armsL, armsR].forEach((arr) => {
             for (let i = 0; i < arr.length; i++) {
-              if (matchesSlot(arr[i])) applyNativeReplaceColor(arr[i], look.t0s[0], look.t0s[1], look.t0s[2]);
+              if (matchesSlot(arr[i])) applyNativeReplaceColor(arr[i], bodyRgb[0], bodyRgb[1], bodyRgb[2]);
             }
           });
-          applyNativeReplaceColor(b, look.t0s[0], look.t0s[1], look.t0s[2]);
-          if (!rt.gl) drawTintedSpriteRot(previewImgs.body, b.x, b.y, b.q, 27, 33, look.t0s);
+          applyNativeReplaceColor(b, bodyRgb[0], bodyRgb[1], bodyRgb[2]);
+          if (!rt.gl) drawTintedSpriteRot(previewImgs.body, b.x, b.y, b.q, 27, 33, bodyRgb);
         }
 
-        drawCustomJersey(b.x, b.y, b.q, 22, 24, js, 'rgba(255,255,255,0.88)');
-        drawCustomShorts(b.x, b.y, b.q, 22, 24, sh, '#facc15');
+        if (isAnime) {
+          drawAnimeBodyRetro(b.x, b.y, b.q, 22, 24, anObj.id);
+        } else {
+          drawCustomJersey(b.x, b.y, b.q, 22, 24, js, 'rgba(255,255,255,0.88)');
+          drawCustomShorts(b.x, b.y, b.q, 22, 24, sh, '#facc15');
+        }
 
         if (tone.rgb) {
           [armsL, armsR].forEach((arr) => {
@@ -6006,7 +6463,8 @@
             octx.fillRect(-7, -7, 14, 14);
             octx.restore();
           }
-          drawCustomHair(h.x, h.y, h.q, hr);
+          if (isAnime) drawAnimeHeadRetro(h.x, h.y, h.q, anObj.id);
+          else drawCustomHair(h.x, h.y, h.q, hr);
           if (av !== 'ninguno') {
             octx.save();
             octx.translate(h.x, h.y);
@@ -6036,49 +6494,108 @@
       }
 
       const myName = state.playerName || (state.mode === 'cpu' ? 'TÚ' : 'J1');
-      const p1TopFallback = (state.slotLooks['0_0'] && state.slotLooks['0_0'].name) || (state.mode === 'online' ? (state.myTeam === 0 ? myName : 'AZUL') : myName);
-      const p2TopFallback = (state.slotLooks['1_0'] && state.slotLooks['1_0'].name) || (state.mode === 'cpu' ? 'CPU' : (state.mode === 'online' ? (state.myTeam === 1 ? myName : 'ROJO') : 'J2'));
-      const p1BaseName = state.mode === 'online' ? p1TopFallback : myName;
-      const p2BaseName = state.mode === 'online' ? p2TopFallback : (state.mode === 'cpu' ? 'CPU' : 'J2');
+      const resolveSlotLabel = (teamIdx, slotIdx, totalInTeam) => {
+        if (state.mode === 'online') {
+          if (state.myTeam === teamIdx && state.mySlot === slotIdx) return myName;
+          const sLook = state.slotLooks[`${teamIdx}_${slotIdx}`];
+          if (sLook && sLook.name) return sLook.name;
+          const rp = (state.roomPlayers || []).find((p) => p && p.team === teamIdx && p.slot === slotIdx);
+          if (rp && rp.name) return rp.name;
+          if (state.humanSlots.has(`${teamIdx}_${slotIdx}`)) return `J${slotIdx + 1}`;
+          return `CPU #${slotIdx + 1}`;
+        }
+        if (teamIdx === 0) return totalInTeam > 1 ? `${myName} #${slotIdx + 1}` : myName;
+        const baseRival = state.mode === 'cpu' ? 'CPU' : 'J2';
+        return totalInTeam > 1 ? `${baseRival} #${slotIdx + 1}` : baseRival;
+      };
+      const formatHudTeamLabel = (teamIdx, count) => {
+        if (count <= 1) return resolveSlotLabel(teamIdx, 0, 1);
+        const names = [];
+        for (let s = 0; s < count; s++) names.push(resolveSlotLabel(teamIdx, s, count));
+        if (count === 2) {
+          return `${names[0].slice(0, 7)} · ${names[1].slice(0, 7)}`;
+        }
+        return `${names[0].slice(0, 8)} +${count - 1}`;
+      };
+      const p1BaseName = formatHudTeamLabel(0, Math.max(1, state.p1Count, p1Bodies.length));
+      const p2BaseName = formatHudTeamLabel(1, Math.max(1, state.p2Count, p2Bodies.length));
 
-      for (let i = 0; i < p1Bodies.length; i++) {
-        const b = p1Bodies[i];
-        const isMyOwn = state.mode === 'online' ? (state.myTeam === 0 && state.mySlot === i) : (b === activeP1);
-        const sLook = state.mode === 'online' ? state.slotLooks[`0_${i}`] : null;
-        const label = state.mode === 'online'
-          ? ((state.myTeam === 0 && state.mySlot === i) ? myName : (sLook && sLook.name) ? sLook.name : (state.humanSlots.has(`0_${i}`) ? `J${i + 1}` : `CPU #${i + 1}`))
-          : (p1Bodies.length > 1 ? `${p1BaseName} #${i + 1}` : p1BaseName);
-        octx.save();
-        octx.font = isMyOwn ? '800 11.5px system-ui, sans-serif' : '700 10.5px system-ui, sans-serif';
-        octx.textAlign = 'center';
-        octx.lineWidth = 2.5;
-        octx.strokeStyle = 'rgba(0,0,0,0.85)';
-        octx.fillStyle = isMyOwn ? '#60a5fa' : 'rgba(147,197,253,0.9)';
-        const txt = isMyOwn && (p1Bodies.length > 1 || state.mode === 'online') ? `★ ${label}` : label;
-        octx.strokeText(txt, b.x, b.y - 33);
-        octx.fillText(txt, b.x, b.y - 33);
-        octx.restore();
-      }
+      const drawOverheadSquad = (bodies, teamIdx) => {
+        for (let i = 0; i < bodies.length; i++) {
+          const b = bodies[i];
+          const isMyOwn = state.mode === 'online' ? (state.myTeam === teamIdx && state.mySlot === i) : (b === (teamIdx === 0 ? activeP1 : activeP2));
+          const label = resolveSlotLabel(teamIdx, i, bodies.length);
+          // Subtle vertical stagger if two players overlap near the same X coordinate in 2v2/4v4
+          let yOff = -33;
+          for (let j = 0; j < i; j++) {
+            if (Math.abs(bodies[j].x - b.x) < 28 && Math.abs(bodies[j].y - b.y) < 30) {
+              yOff -= 13;
+              break;
+            }
+          }
+          if (isMyOwn && (bodies.length > 1 || state.mode === 'online') && !(state.mode === 'cpu' && teamIdx === 1)) {
+            octx.save();
+            octx.strokeStyle = teamIdx === 0 ? 'rgba(96, 165, 250, 0.85)' : 'rgba(250, 204, 21, 0.85)';
+            octx.lineWidth = 1.6;
+            octx.beginPath();
+            octx.ellipse(b.x, b.y + 18, 12, 4, 0, 0, Math.PI * 2);
+            octx.stroke();
+            octx.restore();
+          }
+          octx.save();
+          octx.font = isMyOwn ? '800 11px system-ui, sans-serif' : '700 10px system-ui, sans-serif';
+          octx.textAlign = 'center';
+          const txt = (isMyOwn && (bodies.length > 1 || state.mode === 'online') && !(state.mode === 'cpu' && teamIdx === 1)) ? `★ ${label}` : label;
+          octx.lineWidth = 2.6;
+          octx.strokeStyle = 'rgba(0,0,0,0.88)';
+          octx.fillStyle = teamIdx === 0
+            ? (isMyOwn ? '#60a5fa' : 'rgba(147,197,253,0.92)')
+            : (state.mode === 'cpu' ? '#f87171' : (isMyOwn ? '#facc15' : 'rgba(253,224,71,0.92)'));
+          octx.strokeText(txt, b.x, b.y + yOff);
+          octx.fillText(txt, b.x, b.y + yOff);
+          octx.restore();
+        }
+      };
+      drawOverheadSquad(p1Bodies, 0);
+      drawOverheadSquad(p2Bodies, 1);
 
-      for (let i = 0; i < p2Bodies.length; i++) {
-        const b = p2Bodies[i];
-        const isMyOwn = state.mode === 'online' ? (state.myTeam === 1 && state.mySlot === i) : (b === activeP2);
-        const sLook = state.mode === 'online' ? state.slotLooks[`1_${i}`] : null;
-        const label = state.mode === 'online'
-          ? ((state.myTeam === 1 && state.mySlot === i) ? myName : (sLook && sLook.name) ? sLook.name : (state.humanSlots.has(`1_${i}`) ? `J${i + 1}` : `CPU #${i + 1}`))
-          : (p2Bodies.length > 1 ? `${p2BaseName} #${i + 1}` : p2BaseName);
+      // Retro Pixel Goal Burst Effect when ball hits net (clamped safely inside viewport)
+      if (state.lastGoalFx && now < state.lastGoalFx.until) {
+        const gfx = state.lastGoalFx;
+        const scCur = (state.pitchScale > 1 && rt.ja.V && rt.ja.V[0]) ? (rt.ja.V[0].scale || 0.88) : 1;
+        const sxCur = rt.ja.scrollX || (350 * (state.pitchScale || 1));
+        const halfVCur = (lwPart / 2) / scCur;
+        const txtX = clamp(gfx.x, sxCur - halfVCur + 82, sxCur + halfVCur - 82);
+        const tElapsed = (now - gfx.startedAt) / 1000;
+        const alphaFx = Math.max(0, 1 - (now - gfx.startedAt) / (gfx.until - gfx.startedAt));
         octx.save();
-        octx.font = isMyOwn ? '800 11.5px system-ui, sans-serif' : '700 10.5px system-ui, sans-serif';
+        octx.globalAlpha = alphaFx;
+        const burstColors = gfx.team === 0 ? ['#38bdf8', '#facc15', '#ffffff'] : ['#f87171', '#facc15', '#ffffff'];
+        for (let k = 0; k < 16; k++) {
+          const ang = (k / 16) * Math.PI * 2;
+          const dist = 16 + tElapsed * 95;
+          const px = gfx.x + Math.cos(ang) * dist;
+          const py = gfx.y + Math.sin(ang) * dist - tElapsed * 18;
+          octx.fillStyle = burstColors[k % burstColors.length];
+          octx.fillRect(px - 2.5, py - 2.5, 5, 5);
+        }
+        octx.font = '900 18px system-ui, sans-serif';
         octx.textAlign = 'center';
-        octx.lineWidth = 2.5;
-        octx.strokeStyle = 'rgba(0,0,0,0.85)';
-        octx.fillStyle = state.mode === 'cpu'
-          ? '#f87171'
-          : (isMyOwn ? '#facc15' : 'rgba(253,224,71,0.9)');
-        const txt = isMyOwn && (p2Bodies.length > 1 || state.mode === 'online') && state.mode !== 'cpu' ? `★ ${label}` : label;
-        octx.strokeText(txt, b.x, b.y - 33);
-        octx.fillText(txt, b.x, b.y - 33);
+        octx.lineWidth = 4;
+        octx.strokeStyle = 'rgba(0,0,0,0.9)';
+        octx.fillStyle = '#facc15';
+        const bannerY = Math.max(76, Math.min(310, gfx.y - 44) - tElapsed * 22);
+        octx.strokeText('¡GOOOOOL!', txtX, bannerY);
+        octx.fillText('¡GOOOOOL!', txtX, bannerY);
+        if (gfx.scorer) {
+          octx.font = '800 11px system-ui, sans-serif';
+          octx.fillStyle = gfx.team === 0 ? '#93c5fd' : '#fca5a5';
+          octx.strokeText(gfx.scorer.toUpperCase(), txtX, bannerY + 17);
+          octx.fillText(gfx.scorer.toUpperCase(), txtX, bannerY + 17);
+        }
         octx.restore();
+      } else if (state.lastGoalFx && now >= state.lastGoalFx.until) {
+        state.lastGoalFx = null;
       }
 
       if (state.mode === 'local') {
@@ -6128,18 +6645,21 @@
       const p1NameX = tLeftHud - (22 + digits0Hud * charW0Hud);
       const p2NameX = tRightHud + (22 + digits1Hud * charW1Hud);
       octx.save();
-      octx.font = '800 13px system-ui, sans-serif';
+      const hudFontPx = Math.max(10, Math.min(13, (p1BaseName.length > 10 || p2BaseName.length > 10) ? 10.5 : 12.5));
+      octx.font = `800 ${hudFontPx}px system-ui, sans-serif`;
       octx.textBaseline = 'middle';
       octx.lineWidth = 3;
       octx.strokeStyle = 'rgba(0,0,0,0.85)';
+      const maxLeftW = Math.max(60, p1NameX - 10);
+      const maxRightW = Math.max(60, (lwHud - 96) - p2NameX);
       octx.textAlign = 'right';
       octx.fillStyle = '#93c5fd';
-      octx.strokeText(p1BaseName.toUpperCase(), p1NameX, 22);
-      octx.fillText(p1BaseName.toUpperCase(), p1NameX, 22);
+      octx.strokeText(p1BaseName.toUpperCase(), p1NameX, 22, maxLeftW);
+      octx.fillText(p1BaseName.toUpperCase(), p1NameX, 22, maxLeftW);
       octx.textAlign = 'left';
       octx.fillStyle = '#fde047';
-      octx.strokeText(p2BaseName.toUpperCase(), p2NameX, 22);
-      octx.fillText(p2BaseName.toUpperCase(), p2NameX, 22);
+      octx.strokeText(p2BaseName.toUpperCase(), p2NameX, 22, maxRightW);
+      octx.fillText(p2BaseName.toUpperCase(), p2NameX, 22, maxRightW);
       octx.restore();
 
       // Top-right SALIR dropdown button + menu + confirmation warning modal (responsive lwHud/lhHud)
@@ -6240,21 +6760,23 @@
         if (ball) {
           const sc = (rt.ja.V && rt.ja.V[0] && rt.ja.V[0].scale) || 0.88;
           const sx = rt.ja.scrollX || (350 * state.pitchScale);
-          const halfView = 350 / sc;
+          const halfView = (lwHud / 2) / sc;
           if (ball.x < sx - halfView + 12) {
-            drawInCanvasPill('← ⚽ BALÓN', 56, 200, 'rgba(15,23,42,0.88)', '#facc15');
+            drawInCanvasPill('← ⚽ BALÓN', 56, lhHud / 2, 'rgba(15,23,42,0.88)', '#facc15');
           } else if (ball.x > sx + halfView - 12) {
-            drawInCanvasPill('BALÓN ⚽ →', 644, 200, 'rgba(15,23,42,0.88)', '#facc15');
+            drawInCanvasPill('BALÓN ⚽ →', lwHud - 56, lhHud / 2, 'rgba(15,23,42,0.88)', '#facc15');
           }
         }
       }
-      // Upgraded persistent Round / Tournament Phase Scoreboard Badge under center clock
+      // Upgraded persistent Round / Tournament / Overtime Badge under center clock
       const lwBadge = (rt && rt.O) ? rt.O : 700;
       const tourActive = Boolean(state.mode === 'online' && state.tournament && state.tournament.active);
       let topBadgeTxt = '';
       if (tourActive) {
         topBadgeTxt = state.tournament.shortTitle;
         if (state.roundsTarget > 1) topBadgeTxt += ` · R${state.currentRound}/${state.roundsTarget}`;
+      } else if (state._overtimeNotified || state._suddenDeathRound) {
+        topBadgeTxt = '⚡ GOL DE ORO · EL SIGUIENTE GANA';
       } else if (state.roundsTarget > 1) {
         topBadgeTxt = `RONDA ${state.currentRound} DE ${state.roundsTarget} · ${state.round0} - ${state.round1}`;
       }
