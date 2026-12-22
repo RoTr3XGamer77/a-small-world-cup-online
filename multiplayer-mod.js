@@ -164,6 +164,7 @@
     goalContinueAt: 0,
     animeGalleryOpen: false,
     _prevBallState: 0,
+    _goalRestartingUntil: 0,
     _ballStuckSince: 0,
     _p1DragPtrId: null,
     exitMenuOpen: false, // false | 'dropdown' | 'confirm'
@@ -2570,16 +2571,16 @@
       return false;
     }
 
-    // Main title screen (scrollX ~ 350): Bottom-left Offline Tournament & Region buttons
-    if (state.mode !== 'online' && pt.x >= 16 && pt.x <= 228) {
-      if (pt.y >= 344 && pt.y <= 382) {
+    // Main title screen (scrollX ~ 350): Offline Tournament & Region buttons below Fan Game credits
+    if (state.mode !== 'online' && pt.x >= 90 && pt.x <= 302) {
+      if (pt.y >= 202 && pt.y <= 236) {
         e.stopImmediatePropagation();
         e.stopPropagation();
         e.preventDefault();
         if (shouldFireMenuTap(e, pt)) cycleTournament();
         return true;
       }
-      if (state.tournamentIdx > 0 && pt.y >= 312 && pt.y <= 338) {
+      if (state.tournamentIdx > 0 && pt.y >= 240 && pt.y <= 266) {
         e.stopImmediatePropagation();
         e.stopPropagation();
         e.preventDefault();
@@ -2713,6 +2714,10 @@
           state.exitMenuOpen = false; // NO, SEGUIR
         } else if (sPt.x >= cxModal + 8 && sPt.x <= cxModal + 142) {
           state.exitMenuOpen = false; // SI, SALIR
+          if (state.tournament && state.tournament.active) {
+            exitTournamentNow();
+            return true;
+          }
           if (state.mode === 'online') {
             leaveOrCloseCurrentRoom(true);
           }
@@ -4131,6 +4136,14 @@
     state.goalContinueAt = 0;
     state.lastGoalFx = null;
     state._prevBallState = 0;
+    state._goalRestartingUntil = performance.now() + 450;
+    state.suppressP1Touch = true;
+    state.partitaEnteredAt = performance.now();
+    const curBall = state.types['t1'] && state.types['t1'].i && state.types['t1'].i[0];
+    if (curBall && curBall.rb) {
+      curBall.rb[3] = 0;
+      curBall.rb[4] = 0;
+    }
     if (rt.Ve) {
       for (let i = 0; i < rt.Ve.length; i++) {
         const evSheet = rt.Ve[i];
@@ -5210,8 +5223,12 @@
           }
 
           // Trigger synchronized post-goal banner, scorer FX & 2.5s auto-continue timer once per goal
+          if (state._goalRestartingUntil && now < state._goalRestartingUntil) {
+            ballObj.rb[3] = 0;
+            ballObj.rb[4] = 0;
+          }
           const curBallGoalState = ballObj.rb[3] || 0;
-          if (curBallGoalState !== 0 && state._prevBallState === 0 && !state._goalLimitReached && !state._timeEndReached) {
+          if (curBallGoalState !== 0 && state._prevBallState === 0 && !state._goalLimitReached && !state._timeEndReached && !(state._goalRestartingUntil && now < state._goalRestartingUntil)) {
             const pS = state.pitchScale || 1;
             const Wb = Math.round(700 * pS);
             const scoringTeam = ballObj.x > Wb / 2 ? 0 : 1;
@@ -5321,10 +5338,11 @@
           }
         }
       }
-      if (ballObj && ballObj.rb && ballObj.rb[3] !== 0) {
+      if (ballObj && ballObj.rb && ballObj.rb[3] !== 0 && !(state._goalRestartingUntil && now < state._goalRestartingUntil)) {
         state.goalActive = true;
       } else if (ballObj && (!ballObj._swcCentered || ballObj.uid !== state.lastBallUid || state.goalActive)) {
         // Fresh match start OR post-goal Restart Layout OR new Round: reset pitch, ball, and velocities cleanly
+        state._goalRestartingUntil = 0;
         ballObj._swcCentered = true;
         state.lastBallUid = ballObj.uid;
         state.goalActive = false;
@@ -7206,28 +7224,28 @@
       octx.strokeText('Fan Game: Rodrigo Galvez', 196, 176);
       octx.fillText('Fan Game: Rodrigo Galvez', 196, 176);
 
-      // Bottom-left Offline 1P / 2P Local Tournament Quick Selector
+      // Offline 1P / 2P Local Tournament Quick Selector placed below Fan Game credits (clear of bottom-left badge)
       if (state.mode !== 'online') {
         const tp = getTournamentPreset();
         const rp = getRegionPreset();
-        if (state.tournamentIdx > 0) {
-          octx.fillStyle = 'rgba(12, 74, 110, 0.88)';
-          octx.strokeStyle = rp.color || '#38bdf8';
-          octx.lineWidth = 1.6;
-          octx.fillRect(16, 312, 212, 26);
-          octx.strokeRect(16, 312, 212, 26);
-          octx.fillStyle = '#ffffff';
-          octx.font = '800 10px system-ui, sans-serif';
-          octx.fillText(`🌍 ${rp.cup}`, 122, 329);
-        }
         octx.fillStyle = tp.id !== 'off' ? 'rgba(113, 63, 18, 0.92)' : 'rgba(6, 24, 18, 0.86)';
         octx.strokeStyle = tp.id !== 'off' ? '#facc15' : 'rgba(255,255,255,0.65)';
         octx.lineWidth = 2;
-        octx.fillRect(16, 344, 212, 36);
-        octx.strokeRect(16, 344, 212, 36);
+        octx.fillRect(90, 202, 212, 34);
+        octx.strokeRect(90, 202, 212, 34);
         octx.fillStyle = tp.id !== 'off' ? '#fde047' : '#e2e8f0';
         octx.font = '900 11.5px system-ui, sans-serif';
-        octx.fillText(tp.id === 'off' ? '🏆 TORNEO: OFF (TOCA)' : `🏆 TORNEO: ${tp.short.toUpperCase()}`, 122, 366);
+        octx.fillText(tp.id === 'off' ? '🏆 TORNEO: OFF (TOCA)' : `🏆 TORNEO: ${tp.short.toUpperCase()}`, 196, 223);
+        if (state.tournamentIdx > 0) {
+          octx.fillStyle = 'rgba(12, 74, 110, 0.90)';
+          octx.strokeStyle = rp.color || '#38bdf8';
+          octx.lineWidth = 1.6;
+          octx.fillRect(90, 240, 212, 26);
+          octx.strokeRect(90, 240, 212, 26);
+          octx.fillStyle = '#ffffff';
+          octx.font = '800 10px system-ui, sans-serif';
+          octx.fillText(`🌍 ${rp.cup}`, 196, 257);
+        }
       }
       octx.restore();
     }
