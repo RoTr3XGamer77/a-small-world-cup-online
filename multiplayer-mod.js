@@ -166,6 +166,7 @@
     animeGalleryOpen: false,
     _prevBallState: 0,
     _goalRestartingUntil: 0,
+    _swallowMouseUntil: 0,
     _ballStuckSince: 0,
     _p1DragPtrId: null,
     exitMenuOpen: false, // false | 'dropdown' | 'confirm'
@@ -217,6 +218,9 @@
     roundsTarget: 1,
     _suddenDeathRound: false,
     _inRoundAdvance: false,
+    _needsMatchRescale: false,
+    _matchRestartSeq: 1,
+    roundBreak: null,
     _goalLimitReached: false,
     _goalLimitWinAt: 0,
     _timeEndReached: false,
@@ -966,6 +970,14 @@
     const deltaX = W - 700;
     const extraH = state.propScale ? (Math.round(400 * scale) - 400) : 0;
     const H = 400 + extraH;
+
+    // Detect if C2 recycled instance UIDs across a goal Restart Layout (e.g. t12 still at x=700, y=285)
+    const t12Canary = state.types['t12'] && state.types['t12'].i && state.types['t12'].i[0];
+    const t0FloorCanary = state.types['t0'] && state.types['t0'].i && state.types['t0'].i.find((w) => w && w.width > 400 && w.y > 250);
+    if ((t12Canary && (Math.abs(t12Canary.x - W) > 15 || (extraH > 0 && Math.abs(t12Canary.height - Math.round(140 * scale)) > 8))) ||
+        (extraH > 0 && t0FloorCanary && Math.abs(t0FloorCanary.y - (355 + extraH)) > 15)) {
+      state.shiftedPitchUids.clear();
+    }
 
     rt.ja.width = W;
     if (extraH > 0) rt.ja.height = H;
@@ -2471,6 +2483,12 @@
 
   function handleMenuIntercept(e) {
     if (!e.target || e.target.id !== 'c2canvas') return;
+    if (state._swallowMouseUntil && performance.now() < state._swallowMouseUntil) {
+      e.stopImmediatePropagation();
+      e.stopPropagation();
+      e.preventDefault();
+      return true;
+    }
     const rt = ensureRuntime();
     if (!rt || !rt.ja || rt.ja.name !== 'titolo') return;
     const xy = getEventClientXY(e);
@@ -2843,6 +2861,7 @@
     // Allow Host / Offline players to tap/click screen >=450ms after a goal to skip straight into kickoff (synchronized!)
     const ballGoalChk = state.types['t1'] && state.types['t1'].i && state.types['t1'].i[0];
     if (state.lastGoalFx && ballGoalChk && ballGoalChk.rb && ballGoalChk.rb[3] !== 0 && !state._goalLimitReached && !state._timeEndReached) {
+      state._swallowMouseUntil = performance.now() + 80;
       if (state.role !== 'guest' && (performance.now() - (state.lastGoalFx.startedAt || 0)) >= 450) {
         e.stopImmediatePropagation();
         e.stopPropagation();
@@ -4163,6 +4182,7 @@
     state._endingRoom = false;
     state.lastSentVarsJson = '';
     state.lastSentCfgJson = '';
+    state.roundBreak = null;
   }
 
   function enforcePitchContainment(ballObj) {
@@ -4254,10 +4274,19 @@
     state.suppressP1Touch = true;
     state.partitaEnteredAt = performance.now();
     const curBall = state.types['t1'] && state.types['t1'].i && state.types['t1'].i[0];
-    if (curBall && curBall.rb) {
-      curBall.rb[3] = 0;
-      curBall.rb[4] = 0;
+    if (curBall) {
+      curBall._swcCentered = false;
+      if (curBall.rb) {
+        curBall.rb[3] = 0;
+        curBall.rb[4] = 0;
+      }
     }
+    state.lastBallUid = -1;
+    state._needsMatchRescale = true;
+    state._matchRestartSeq = (state._matchRestartSeq || 1) + 1;
+    state.shiftedPitchUids.clear();
+    state.shiftedUids.clear();
+    state.shiftedP1Uids.clear();
     if (rt.Ve) {
       for (let i = 0; i < rt.Ve.length; i++) {
         const evSheet = rt.Ve[i];
@@ -5162,6 +5191,8 @@
         state.exitMenuOpen = false;
         state._suddenDeathRound = false;
         state._matchEndedPendingWin = false;
+        state.roundBreak = null;
+        state._needsMatchRescale = false;
         state.lastGoalFx = null;
         state.goalContinueAt = 0;
         state._goalRestartingUntil = 0;
@@ -5226,6 +5257,54 @@
     }
 
     if (rt.ja.name === 'partita') {
+      // Handle seamless in-match round transition card (never flash C2's 'CONGRATULATIONS WON THE WORLD CUP' between rounds!)
+      if (state.roundBreak) {
+        if (state.rt) state.rt.Je = 0;
+        if (now >= state.roundBreak.until) {
+          const isTB = state.roundBreak.isTieBreak;
+          const nextR = state.roundBreak.nextR;
+          const n1b = state.roundBreak.n1;
+          const n2b = state.roundBreak.n2;
+          state._suddenDeathRound = isTB;
+          state.currentRound = nextR;
+          state.roundBreak = null;
+          resetMatchRuntimeCounters();
+          state._inRoundAdvance = true;
+          state._needsMatchRescale = true;
+          state._matchRestartSeq = (state._matchRestartSeq || 1) + 1;
+          const curB = state.types['t1'] && state.types['t1'].i && state.types['t1'].i[0];
+          if (curB) curB._swcCentered = false;
+          state.lastBallUid = -1;
+          if (state.rt) state.rt.Je = 1;
+          state._slowMoStartedAt = 0;
+          if (state.mode === 'online' && state.role === 'host') {
+            sendWs({
+              type: 'start_match',
+              cfg: { p1: state.p1Count, p2: state.p2Count, pi: state.pitchIdx, rd: state.roundsTarget, tc: state.teamControl, ep: Boolean(state.propScale), ab: true, me: getMatchEndPreset().id, rg: getRegionPreset().id, cr: nextR, r0: state.round0, r1: state.round1 }
+            });
+            sendMyLook();
+          }
+          if (rt.Ve) {
+            for (let i = 0; i < rt.Ve.length; i++) {
+              const evSheet = rt.Ve[i];
+              if (evSheet && typeof evSheet.CP === 'function') {
+                try { evSheet.CP(evSheet.jl); } catch (_) { }
+              }
+            }
+          }
+          rt.Mf = rt.ja;
+          rt.ga = true;
+          showInGameToast(isTB ? `⚡ DESEMPATE · EL QUE META GOL GANA` : `⚽ RONDA ${nextR} DE ${state.roundsTarget} · ${n1b} ${state.round0} - ${state.round1} ${n2b}`, 2600);
+        }
+        return;
+      }
+
+      // Enforce option_mode=1 in C2 WebStorage so stale localStorage practice/golden-goal mode (=2) never shortens rb[5] to 1s
+      const d39Lock = state.types['t39'] && state.types['t39'].i && state.types['t39'].i[0];
+      if (d39Lock && d39Lock.Ic && Number(d39Lock.Ic['option_mode']) !== 1) {
+        d39Lock.Ic['option_mode'] = 1;
+      }
+
       const curS0 = Number(getVar('score0'));
       const curS1 = Number(getVar('score1'));
       if (!isNaN(curS0)) state.lastScore0 = curS0;
@@ -5369,6 +5448,11 @@
             ballObj.rb[3] = 0;
             ballObj.rb[4] = 0;
           }
+          // Block Construct 2's own internal match-end timer (rb[3]=999) when our authoritative referee has NOT ended the match
+          if (ballObj.rb[3] === 999 && !state._goalLimitReached && !state._timeEndReached && !state._matchEndedPendingWin) {
+            ballObj.rb[3] = 99;
+            if ((ballObj.rb[4] || 0) > 61) ballObj.rb[4] = 61;
+          }
           const curBallGoalState = ballObj.rb[3] || 0;
           if (curBallGoalState !== 0 && state._prevBallState === 0 && !state._goalLimitReached && !state._timeEndReached && !(state._goalRestartingUntil && now < state._goalRestartingUntil)) {
             const pS = state.pitchScale || 1;
@@ -5408,6 +5492,89 @@
             setVar('tempoRecupero', 0);
           }
 
+          const resolveMatchOrRoundEnd = (s0Fin, s1Fin) => {
+            if (state.rt) state.rt.Je = 1;
+            state._slowMoStartedAt = 0;
+            if (state.mode === 'online' && state.role === 'guest') {
+              goToLayout('win');
+              return;
+            }
+            const nextR0 = state.round0 + (s0Fin > s1Fin ? 1 : 0);
+            const nextR1 = state.round1 + (s1Fin > s0Fin ? 1 : 0);
+            const neededR = Math.floor(state.roundsTarget / 2) + 1;
+            const moreRounds = state.roundsTarget > 1 && (
+              (state.currentRound < state.roundsTarget && (state.roundsTarget === 2 || (nextR0 < neededR && nextR1 < neededR))) ||
+              (state.currentRound >= state.roundsTarget && nextR0 === nextR1)
+            );
+            if (moreRounds) {
+              state.round0 = nextR0;
+              state.round1 = nextR1;
+              const myName = state.playerName || 'J1';
+              const oppFallback = (state.mode === 'online' && state.peerLook && state.peerLook.name) ? state.peerLook.name : (state.mode === 'cpu' ? 'CPU' : (state.p2Name || 'J2'));
+              const n1 = state.mode === 'online' ? ((state.slotLooks['0_0'] && state.slotLooks['0_0'].name) || myName) : myName;
+              const n2 = state.mode === 'online' ? ((state.slotLooks['1_0'] && state.slotLooks['1_0'].name) || oppFallback) : (state.mode === 'cpu' ? 'CPU' : (state.p2Name || 'J2'));
+              const nextR = state.currentRound + 1;
+              const isTieBreak = state.currentRound >= state.roundsTarget && state.round0 === state.round1;
+              const endTxt = isTieBreak
+                ? `⚡ EMPATE ${state.round0}-${state.round1} · ¡DESEMPATE GOL DE ORO!`
+                : `RONDA ${nextR - 1} TERMINADA · ${n1} ${state.round0} - ${state.round1} ${n2}`;
+              playGameSound('goal_uaaah', -6);
+              if (state.mode === 'online' && state.role === 'host') {
+                sendWs({ type: 'round_toast', txt: endTxt, r0: state.round0, r1: state.round1, cr: nextR });
+              }
+              state._matchEndedPendingWin = false;
+              state.roundBreak = {
+                title: isTieBreak ? '¡DESEMPATE GOL DE ORO!' : `RONDA ${nextR - 1} TERMINADA`,
+                sub: isTieBreak ? 'EL SIGUIENTE GOL GANA LA SERIE' : `SIGUIENTE: RONDA ${nextR} DE ${state.roundsTarget}`,
+                n1,
+                n2,
+                r0: state.round0,
+                r1: state.round1,
+                matchScore: `${s0Fin} - ${s1Fin}`,
+                isTieBreak,
+                nextR,
+                startedAt: now,
+                until: now + 1900
+              };
+              if (state.rt) state.rt.Je = 0;
+              return;
+            }
+            if (state.tournament && state.tournament.active) {
+              state.round0 = nextR0;
+              state.round1 = nextR1;
+              state._suddenDeathRound = false;
+              state._matchEndedPendingWin = false;
+              advanceTournamentAfterMatch(s0Fin, s1Fin);
+              if (!state.tournament.isOffline) {
+                const tPayload = sanitizeTournamentForNet(state.tournament);
+                sendWs({ type: 'tournament_state', tournament: tPayload });
+                state._endingRoom = false;
+              }
+              goToLayout('titolo');
+              if (state.tournament.status === 'champion') {
+                triggerCelebration(state.tournament.champion, `¡CAMPEÓN ${state.tournament.cupName || 'COPA MUNDIAL'}!`, `${s0Fin} - ${s1Fin}`);
+                showInGameToast(`🏆 ¡CAMPEÓN DEL TORNEO: ${state.tournament.champion}!`, 4500);
+              } else if (state.tournament.status === 'eliminated') {
+                playGameSound('fischio_end', -4);
+                showInGameToast(`ELIMINADO · CAMPEÓN: ${state.tournament.champion}`, 4000);
+              } else if (state.tournament.isFinalShowdown) {
+                playCelebrationAudio();
+                showInGameToast(`⚡ ¡LLEGARON A LA GRAN FINAL 1VS1 LOCAL!`, 3600);
+              } else {
+                playGameSound('goal_uaaah', -6);
+                showInGameToast(
+                  state.tournament.is2p
+                    ? `🎮 TURNO ${state.tournament.activeTurn === 'p2' ? (state.p2Name || 'J2') : (state.playerName || 'J1')} · ${state.tournament.phaseTitle}`
+                    : `SIGUIENTE FASE: ${state.tournament.phaseTitle}`,
+                  3000
+                );
+              }
+              return;
+            }
+            state._matchEndedPendingWin = true;
+            goToLayout('win');
+          };
+
           if (matchEnd.type === 'goals') {
             ballObj.rb[5] = 99999;
             const reached = ((curS0 || 0) >= matchEnd.val || (curS1 || 0) >= matchEnd.val);
@@ -5429,10 +5596,7 @@
               if (now >= state._goalLimitWinAt) {
                 state._goalLimitReached = false;
                 state._goalLimitWinAt = 0;
-                state._matchEndedPendingWin = true;
-                if (state.rt) state.rt.Je = 1;
-                state._slowMoStartedAt = 0;
-                goToLayout('win');
+                resolveMatchOrRoundEnd(curS0 || 0, curS1 || 0);
                 return;
               }
             }
@@ -5470,10 +5634,7 @@
               if (now >= state._timeEndWinAt) {
                 state._timeEndReached = false;
                 state._timeEndWinAt = 0;
-                state._matchEndedPendingWin = true;
-                if (state.rt) state.rt.Je = 1;
-                state._slowMoStartedAt = 0;
-                goToLayout('win');
+                resolveMatchOrRoundEnd(curS0 || 0, curS1 || 0);
                 return;
               }
             }
@@ -5482,10 +5643,12 @@
       }
       if (ballObj && ballObj.rb && ballObj.rb[3] !== 0 && !(state._goalRestartingUntil && now < state._goalRestartingUntil)) {
         state.goalActive = true;
-      } else if (ballObj && (!ballObj._swcCentered || ballObj.uid !== state.lastBallUid || state.goalActive)) {
-        // Fresh match start OR post-goal Restart Layout OR new Round: reset pitch, ball, and velocities cleanly
+      } else if (ballObj && !rt.Mf && (!ballObj._swcCentered || ballObj.uid !== state.lastBallUid || state.goalActive || state._needsMatchRescale || ballObj._swcGen !== state._matchRestartSeq)) {
+        // Fresh match start OR post-goal Restart Layout OR new Round (after doLayoutChange completes): reset pitch, ball, and velocities cleanly
         state._goalRestartingUntil = 0;
+        state._needsMatchRescale = false;
         ballObj._swcCentered = true;
+        ballObj._swcGen = state._matchRestartSeq;
         state.lastBallUid = ballObj.uid;
         state.goalActive = false;
         state.partitaEnteredAt = now;
@@ -5624,13 +5787,13 @@
         if (s0 > s1) state.round0++;
         else if (s1 > s0) state.round1++;
         const myName = state.playerName || 'J1';
-        const oppFallback = (state.mode === 'online' && state.peerLook && state.peerLook.name) ? state.peerLook.name : (state.mode === 'cpu' ? 'CPU' : 'J2');
+        const oppFallback = (state.mode === 'online' && state.peerLook && state.peerLook.name) ? state.peerLook.name : (state.mode === 'cpu' ? 'CPU' : (state.p2Name || 'J2'));
         const n1 = state.mode === 'online'
           ? ((state.slotLooks['0_0'] && state.slotLooks['0_0'].name) || myName)
           : myName;
         const n2 = state.mode === 'online'
           ? ((state.slotLooks['1_0'] && state.slotLooks['1_0'].name) || oppFallback)
-          : (state.mode === 'cpu' ? 'CPU' : 'J2');
+          : (state.mode === 'cpu' ? 'CPU' : (state.p2Name || 'J2'));
         const needed = Math.floor(state.roundsTarget / 2) + 1;
         const moreRounds = state.roundsTarget > 1 && (
           (state.currentRound < state.roundsTarget && (state.roundsTarget === 2 || (state.round0 < needed && state.round1 < needed))) ||
@@ -6351,7 +6514,7 @@
     const lhC = (rt && rt.N) ? rt.N : 400;
     octx.save();
     octx.scale(lwC / 700, lhC / 400);
-    octx.fillStyle = 'rgba(6, 14, 24, 0.76)';
+    octx.fillStyle = 'rgba(6, 14, 24, 0.94)';
     octx.fillRect(0, 0, 700, 400);
 
     // Gold & team confetti + radial firework bursts for super celebration
@@ -6609,6 +6772,40 @@
         hostLaunchNextTournamentMatch();
       }
       renderCelebrationCard(rt, now);
+
+    if (rt.ja.name === 'partita' && state.roundBreak) {
+      const rb = state.roundBreak;
+      const lwR = (rt && rt.O) ? rt.O : 700;
+      const lhR = (rt && rt.N) ? rt.N : 400;
+      octx.save();
+      octx.scale(lwR / 700, lhR / 400);
+      octx.fillStyle = 'rgba(4, 14, 12, 0.78)';
+      octx.fillRect(0, 0, 700, 400);
+      octx.fillStyle = 'rgba(10, 28, 22, 0.95)';
+      octx.fillRect(150, 96, 400, 206);
+      octx.strokeStyle = '#facc15';
+      octx.lineWidth = 3;
+      octx.strokeRect(150, 96, 400, 206);
+      octx.textAlign = 'center';
+      octx.textBaseline = 'middle';
+      octx.fillStyle = '#fde047';
+      octx.font = '900 20px system-ui, sans-serif';
+      octx.fillText(rb.title, 350, 134);
+      octx.fillStyle = '#ffffff';
+      octx.font = '800 13px system-ui, sans-serif';
+      octx.fillText(`PARTIDO: ${rb.matchScore}`, 350, 168);
+      octx.fillStyle = '#93c5fd';
+      octx.font = '900 16px system-ui, sans-serif';
+      octx.fillText(`${rb.n1}  ${rb.r0}  -  ${rb.r1}  ${rb.n2}`, 350, 204);
+      octx.fillStyle = '#4ade80';
+      octx.font = '800 13px system-ui, sans-serif';
+      octx.fillText(rb.sub, 350, 244);
+      const remS = Math.max(0.1, (rb.until - now) / 1000).toFixed(1);
+      octx.fillStyle = '#cbd5e1';
+      octx.font = '700 11px system-ui, sans-serif';
+      octx.fillText(`Iniciando en ${remS}s...`, 350, 276);
+      octx.restore();
+    }
       return;
     }
 
@@ -8010,6 +8207,40 @@
     }
 
     renderCelebrationCard(rt, now);
+
+    if (rt.ja.name === 'partita' && state.roundBreak) {
+      const rb = state.roundBreak;
+      const lwR = (rt && rt.O) ? rt.O : 700;
+      const lhR = (rt && rt.N) ? rt.N : 400;
+      octx.save();
+      octx.scale(lwR / 700, lhR / 400);
+      octx.fillStyle = 'rgba(4, 14, 12, 0.78)';
+      octx.fillRect(0, 0, 700, 400);
+      octx.fillStyle = 'rgba(10, 28, 22, 0.95)';
+      octx.fillRect(150, 96, 400, 206);
+      octx.strokeStyle = '#facc15';
+      octx.lineWidth = 3;
+      octx.strokeRect(150, 96, 400, 206);
+      octx.textAlign = 'center';
+      octx.textBaseline = 'middle';
+      octx.fillStyle = '#fde047';
+      octx.font = '900 20px system-ui, sans-serif';
+      octx.fillText(rb.title, 350, 134);
+      octx.fillStyle = '#ffffff';
+      octx.font = '800 13px system-ui, sans-serif';
+      octx.fillText(`PARTIDO: ${rb.matchScore}`, 350, 168);
+      octx.fillStyle = '#93c5fd';
+      octx.font = '900 16px system-ui, sans-serif';
+      octx.fillText(`${rb.n1}  ${rb.r0}  -  ${rb.r1}  ${rb.n2}`, 350, 204);
+      octx.fillStyle = '#4ade80';
+      octx.font = '800 13px system-ui, sans-serif';
+      octx.fillText(rb.sub, 350, 244);
+      const remS = Math.max(0.1, (rb.until - now) / 1000).toFixed(1);
+      octx.fillStyle = '#cbd5e1';
+      octx.font = '700 11px system-ui, sans-serif';
+      octx.fillText(`Iniciando en ${remS}s...`, 350, 276);
+      octx.restore();
+    }
 
     if (state.toastText && now < state.toastUntil) {
       const lwT = (rt && rt.O) ? rt.O : 700;
