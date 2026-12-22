@@ -3614,8 +3614,25 @@
     if (state._localWinTimer) { clearTimeout(state._localWinTimer); state._localWinTimer = null; }
   }
 
+  function resetPartitaLayerScale(targetLayout) {
+    const lay = targetLayout || state.layouts['partita'] || (state.rt && state.rt.ja && state.rt.ja.name === 'partita' ? state.rt.ja : null);
+    if (!lay) return;
+    lay.scale = 1;
+    if (lay.V) {
+      if (lay.V[0]) lay.V[0].scale = 1;
+      if (lay.V[1]) lay.V[1].scale = 1;
+    }
+    if ((state.pitchScale || 1) <= 1) {
+      lay.width = 700;
+      lay.height = 400;
+      lay.scrollX = 350;
+      lay.scrollY = 200;
+    }
+  }
+
   function resetMatchRuntimeCounters() {
     clearPendingMatchTimers();
+    resetPartitaLayerScale();
     state.lastScore0 = 0;
     state.lastScore1 = 0;
     state.lastBallUid = 0;
@@ -4762,8 +4779,12 @@
             const extraH = state.propScale ? (Math.round(400 * state.pitchScale) - 400) : 0;
             movePhysicsInstCleanly(ballObj, W / 2, 180 + Math.round(extraH * 0.45));
           }
-        } else if (!(state.mode === 'online' && state.role === 'guest')) {
-          zeroPlayerVelocity(ballObj);
+        } else {
+          resetPartitaLayerScale(rt.ja);
+          rt.ga = true;
+          if (!(state.mode === 'online' && state.role === 'guest')) {
+            zeroPlayerVelocity(ballObj);
+          }
         }
         ['t3', 't4', 't5', 't6', 't7', 't8'].forEach((tn) => {
           const t = state.types[tn];
@@ -4832,7 +4853,43 @@
             rt.ja.scrollY = 200;
           }
         }
+        // Keep Construct 2's native GOAL neon banner (t16 on Layer 0) centered and legible on extended/zoomed pitches
+        const t16Goal = state.types['t16'] && state.types['t16'].i && state.types['t16'].i[0];
+        if (t16Goal && t16Goal.visible && t16Goal.x > -200 && t16Goal.y > -200) {
+          if (state.camMode === 'completa') {
+            t16Goal.width = Math.round(454 * (W / 700));
+            t16Goal.height = Math.round(214 * (H / 400));
+            t16Goal.x = Math.round(W / 2);
+            t16Goal.y = Math.round(H * 0.46);
+          } else {
+            const scGoal = (rt.ja.V && rt.ja.V[0] && rt.ja.V[0].scale) ? rt.ja.V[0].scale : 0.88;
+            const kGoal = 0.88 / Math.max(0.45, Math.min(1.2, scGoal));
+            t16Goal.width = Math.round(454 * kGoal);
+            t16Goal.height = Math.round(214 * kGoal);
+            t16Goal.x = Math.round(rt.ja.scrollX || (W / 2));
+            t16Goal.y = Math.round((rt.ja.scrollY || (H / 2)) - 8);
+          }
+          if (typeof t16Goal.Na === 'function') t16Goal.Na();
+          if (typeof t16Goal.ua === 'function') t16Goal.ua();
+        }
         rt.ga = true;
+      } else {
+        // Restore Construct 2's persistent layer/layout scale & dimensions on CANCHA: NORMAL so previous EPICA/LARGA scale never leaks!
+        let resetChanged = false;
+        if (rt.ja.width !== 700) { rt.ja.width = 700; resetChanged = true; }
+        if (rt.ja.height !== 400) { rt.ja.height = 400; resetChanged = true; }
+        if (rt.ja.scale !== 1) { rt.ja.scale = 1; resetChanged = true; }
+        if (rt.ja.V && rt.ja.V[0] && rt.ja.V[0].scale < 0.99) {
+          rt.ja.V[0].scale = 1;
+          rt.ja.scrollX = 350;
+          rt.ja.scrollY = 200;
+          resetChanged = true;
+        }
+        if (rt.ja.V && rt.ja.V[1] && Math.abs(rt.ja.V[1].scale - 1) > 0.005) {
+          rt.ja.V[1].scale = 1;
+          resetChanged = true;
+        }
+        if (resetChanged) rt.ga = true;
       }
     }
 
@@ -5401,6 +5458,7 @@
     } else if (state.wasInPartita && rt.ja.name === 'titolo' && !state.lobbyOpen) {
       state.wasInPartita = false;
       state.exitMenuOpen = false;
+      resetPartitaLayerScale();
       if (state.mode === 'online' && state.tournament && state.tournament.active) {
         // Keep room alive between tournament phases
       } else if (state.mode === 'online' && (state.roomCode || state.peerConnected)) {
@@ -5750,7 +5808,7 @@
       octx.beginPath();
       octx.arc(166, 25, 4, 0, Math.PI * 2);
       octx.fill();
-      drawGamePixelText('v84', 176, 19, 0.46, 'left', '#86efac');
+      drawGamePixelText('v85', 176, 19, 0.46, 'left', '#86efac');
 
       const netBtnLbl = state.netKind === 'p2p' ? 'red: global' : (state.netKind === 'ws' ? 'red: local / wifi' : 'red: bluetooth');
       drawGamePixelBtn(netBtnLbl, 344, 13, 200, 24, state.netKind === 'bt' ? '#c084fc' : '#38bdf8');
@@ -6315,21 +6373,17 @@
       }
 
       // Draw overhead player labels, anime/custom skins, active ring, goal FX & aiming arrows
+      // Always track Construct 2's actual live Layer 0 scale & camera scroll so overlay never detaches from pitch geometry
       const lwPart = (rt && rt.O) ? rt.O : 700;
       const lhPart = (rt && rt.N) ? rt.N : 400;
       octx.save();
-      if (state.pitchScale > 1 && rt.ja.V && rt.ja.V[0]) {
-        const sc = rt.ja.V[0].scale || 0.88;
-        const sx = rt.ja.scrollX || (350 * state.pitchScale);
-        const sy = rt.ja.scrollY || 200;
-        octx.translate(lwPart / 2, lhPart / 2);
-        octx.scale(sc, sc);
-        octx.translate(-sx, -sy);
-      } else {
-        const sx0 = (rt.ja.scrollX || 350);
-        const sy0 = (rt.ja.scrollY || 200);
-        octx.translate(lwPart / 2 - sx0, lhPart / 2 - sy0);
-      }
+      const v0Cam = rt.ja.V && rt.ja.V[0];
+      const scCam = (v0Cam && typeof v0Cam.scale === 'number' && v0Cam.scale > 0.05) ? v0Cam.scale : 1;
+      const sxCam = (typeof rt.ja.scrollX === 'number') ? rt.ja.scrollX : (350 * (state.pitchScale || 1));
+      const syCam = (typeof rt.ja.scrollY === 'number') ? rt.ja.scrollY : 200;
+      octx.translate(lwPart / 2, lhPart / 2);
+      octx.scale(scCam, scCam);
+      octx.translate(-sxCam, -syCam);
 
       if (state.mode === 'local') {
         const midX = (700 * state.pitchScale) / 2;
