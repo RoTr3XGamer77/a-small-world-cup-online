@@ -514,13 +514,28 @@
     else if (!roster.some((p) => p && p.id !== state.myPeerId)) state.peerLook = null;
   }
 
+  function getCameraPlayerBody(teamIndex) {
+    const bodies = getTeamBodies(teamIndex);
+    if (!bodies.length) return null;
+    if (state.mode === 'online') {
+      if (teamIndex === state.myTeam && state.role === 'host' && state.teamControl === 'manual') {
+        const idx = ((state.selectedP1Idx % bodies.length) + bodies.length) % bodies.length;
+        if (idx === state.mySlot || !state.humanSlots.has(`${teamIndex}_${idx}`)) return bodies[idx];
+      }
+      return getSlotBody(teamIndex, state.mySlot) || bodies[0];
+    }
+    const sel = teamIndex === 1 ? state.selectedP2Idx : state.selectedP1Idx;
+    const idx = ((Number(sel) || 0) % bodies.length + bodies.length) % bodies.length;
+    return bodies[idx] || bodies[0];
+  }
+
   function getActivePlayerBody(teamIndex) {
     const bodies = getTeamBodies(teamIndex);
     if (!bodies.length) return null;
     if (state.mode === 'online') {
       if (teamIndex === state.myTeam) {
         const mine = getSlotBody(teamIndex, state.mySlot);
-        if (state.role === 'host' && state.teamControl === 'manual') {
+        if (state.role === 'host' && (state.teamControl === 'manual' || state.camMode === 'jugador')) {
           const idx = ((state.selectedP1Idx % bodies.length) + bodies.length) % bodies.length;
           if (idx === state.mySlot || !state.humanSlots.has(`${teamIndex}_${idx}`)) return bodies[idx];
         }
@@ -529,7 +544,7 @@
       return bodies[0];
     }
     if (bodies.length === 1) return bodies[0];
-    if (state.teamControl === 'manual') {
+    if (state.teamControl === 'manual' || (teamIndex === 0 && state.camMode === 'jugador')) {
       const idx = teamIndex === 0 ? state.selectedP1Idx : state.selectedP2Idx;
       return bodies[((idx % bodies.length) + bodies.length) % bodies.length];
     }
@@ -556,9 +571,9 @@
     const bodies = getTeamBodies(myTeam);
     if (bodies.length <= 1) return;
     if (state.teamControl !== 'manual') {
-      // Switch to manual mode starting on the next bot teammate
-      const cur = getClosestPlayerBody(myTeam);
-      const curIdx = Math.max(0, bodies.indexOf(cur));
+      // Switch to manual mode starting from current camera/closest player -> next bot teammate
+      const cur = state.camMode === 'jugador' ? getCameraPlayerBody(myTeam) : getClosestPlayerBody(myTeam);
+      const curIdx = cur ? Math.max(0, bodies.indexOf(cur)) : 0;
       const nextIdx = (curIdx + 1) % bodies.length;
       state.teamControl = 'manual';
       if (myTeam === 0) state.selectedP1Idx = nextIdx;
@@ -5363,9 +5378,12 @@
         const H = 400 + extraH;
         const ball = state.types['t1'] && state.types['t1'].i && state.types['t1'].i[0];
         const myTeam = state.mode === 'online' ? state.myTeam : 0;
-        const myPlayer = state.mode === 'online'
-          ? (getSlotBody(myTeam, state.mySlot) || getClosestPlayerBody(myTeam))
-          : getClosestPlayerBody(myTeam);
+        // CAMARA: JUGADOR NEVER gets stolen by CPU bots chasing the ball; it strictly locks onto YOUR active/selected player slot and only changes when you switch players!
+        const myPlayer = state.camMode === 'jugador'
+          ? getCameraPlayerBody(myTeam)
+          : (state.mode === 'online'
+            ? (getSlotBody(myTeam, state.mySlot) || getClosestPlayerBody(myTeam))
+            : getActivePlayerBody(myTeam));
 
         if (state.camMode === 'completa') {
           const fullScale = Math.min(lwCam / W, lhCam / H) * 0.96;
@@ -5390,13 +5408,14 @@
           }
           const halfViewX = (lwCam / 2) / camScale;
           targetX = clamp(targetX, halfViewX, Math.max(halfViewX, W - halfViewX));
+          const camAlpha = state.camMode === 'jugador' ? 0.22 : 0.14;
           const curX = rt.ja.scrollX || targetX;
-          rt.ja.scrollX = curX + (targetX - curX) * 0.14;
+          rt.ja.scrollX = curX + (targetX - curX) * camAlpha;
           if (extraH > 0) {
             const halfViewY = (lhCam / 2) / camScale;
             targetY = clamp(targetY, halfViewY, Math.max(halfViewY, H - halfViewY));
             const curY = rt.ja.scrollY || targetY;
-            rt.ja.scrollY = curY + (targetY - curY) * 0.14;
+            rt.ja.scrollY = curY + (targetY - curY) * camAlpha;
           } else {
             rt.ja.scrollY = 200;
           }
@@ -7271,7 +7290,7 @@
 
       const p1Bodies = getTeamBodies(0);
       const p2Bodies = getTeamBodies(1);
-      const activeP1 = getActivePlayerBody(0);
+      const activeP1 = state.camMode === 'jugador' ? getCameraPlayerBody(0) : getActivePlayerBody(0);
       const activeP2 = getActivePlayerBody(1);
       const skin = getActiveSkin();
       const skinTone = SKIN_TONES[state.skinToneIdx] || SKIN_TONES[0];
@@ -7677,7 +7696,7 @@
       if (hasTeammateBotsForMe()) {
         const myTeamIdxHud = state.mode === 'online' ? state.myTeam : 0;
         const myBodiesHud = getTeamBodies(myTeamIdxHud);
-        const curBodyHud = getActivePlayerBody(myTeamIdxHud);
+        const curBodyHud = state.camMode === 'jugador' ? getCameraPlayerBody(myTeamIdxHud) : getActivePlayerBody(myTeamIdxHud);
         const curNum = Math.max(1, myBodiesHud.indexOf(curBodyHud) + 1);
         const isManual = state.teamControl === 'manual';
         octx.save();
