@@ -1911,8 +1911,8 @@
     finishInlineEdit();
   });
 
-  function editPlayerName() {
-    startInlineEdit('name');
+  function editPlayerName(boxNorm) {
+    startInlineEdit('name', boxNorm || { x: 18, y: 294, w: 176, h: 26 });
   }
 
   function cycleJ2Invert() {
@@ -2270,6 +2270,9 @@
 
     // Settings sub-screen at scrollX ~ 1050 (x = 700..1400)
     if (scrollX > 700) {
+      if (state.editingField === 'name' && !(pt.x >= 18 && pt.x <= 194 && pt.y >= 294 && pt.y <= 320)) {
+        finishInlineEdit();
+      }
       // var 4 ("fin: 90 seg / 25 seg / 120 seg / 1er gol / a N goles") at y: 44..84
       if (pt.x >= 203 && pt.x <= 503 && pt.y >= 44 && pt.y <= 84) {
         e.stopImmediatePropagation();
@@ -2309,7 +2312,12 @@
         if (pt.y >= 204 && pt.y <= 230) { hitLeft(cycleHair); return true; }
         if (pt.y >= 234 && pt.y <= 260) { hitLeft(cycleAvatar); return true; }
         if (pt.y >= 264 && pt.y <= 290) { hitLeft(cycleJ2Invert); return true; }
-        if (pt.y >= 294 && pt.y <= 320) { hitLeft(editPlayerName); return true; }
+        if (pt.y >= 294 && pt.y <= 320) {
+          e.stopImmediatePropagation();
+          e.stopPropagation();
+          if (shouldFireMenuTap(e, pt)) editPlayerName({ x: 18, y: 294, w: 176, h: 26 });
+          return true;
+        }
         if (SKIN_PRESETS[state.skinIdx].id === 'custom' && pt.y >= 324 && pt.y <= 350) {
           hitLeft(() => { colorInput1.value = rgbToHex(state.customColors.t0s); colorInput1.click(); });
           return true;
@@ -2399,6 +2407,18 @@
     } else if (typeof rt.Je === 'number' && rt.Je !== 1) {
       rt.Je = 1;
       state._slowMoStartedAt = 0;
+    }
+    if (state.celebration && !state.lobbyOpen) {
+      const celAge = performance.now() - (state.celebration.startedAt || 0);
+      if (celAge > 350) {
+        state.celebration = null;
+        if (rt.ja.name === 'win') {
+          e.stopImmediatePropagation();
+          e.stopPropagation();
+          e.preventDefault();
+          return;
+        }
+      }
     }
     if (rt.ja.name === 'titolo') {
       handleMenuIntercept(e);
@@ -3519,6 +3539,7 @@
   }
 
   function handleTournamentOverlayClick(pt) {
+    if (state.celebration) state.celebration = null;
     const t = state.tournament;
     if (!t || !t.overlayOpen) return;
     if (pt.y >= 12 && pt.y <= 36 && pt.x >= 526 && pt.x <= 680) {
@@ -5318,7 +5339,7 @@
       octx.beginPath();
       octx.arc(166, 25, 4, 0, Math.PI * 2);
       octx.fill();
-      drawGamePixelText('v82', 176, 19, 0.46, 'left', '#86efac');
+      drawGamePixelText('v83', 176, 19, 0.46, 'left', '#86efac');
 
       const netBtnLbl = state.netKind === 'p2p' ? 'red: global' : (state.netKind === 'ws' ? 'red: local / wifi' : 'red: bluetooth');
       drawGamePixelBtn(netBtnLbl, 344, 13, 200, 24, state.netKind === 'bt' ? '#c084fc' : '#38bdf8');
