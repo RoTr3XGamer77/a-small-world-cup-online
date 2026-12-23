@@ -149,6 +149,16 @@
     joinCodeInput: '',
     customWsHost: '',
     isPublicRoom: true,
+    privMode: 'auto', // 'auto' (código directo) | 'approval' (requiere aceptar del anfitrión)
+    pendingJoinRequests: [], // [{ id, name, look }]
+    joinPendingRoom: null, // { code, hostName }
+    spectating: null, // { code, hostName, autoTid, autoMatchId } | null
+    spectatorCount: 0,
+    autoTournaments: [], // [{ tid, code, title, isGameHosted, playersCount, targetSize, phasePreview, status, secsLeft }]
+    activeAutoCup: null, // Live Auto-Tournament state from server
+    activeAutoMatchId: null,
+    friendCupSize: 8, // 4 | 6 | 8 | 16 | 32
+    friendCupPublic: true,
     publicRooms: [],
     lanUrl: '',
     peerConnected: false,
@@ -173,8 +183,9 @@
     editingField: null, // 'name' | 'code' | 'wsip' | null
     editingOpenedAt: 0,
     editingBox: null,
-    statusMsg: 'listo para jugar',
+    statusMsg: '',
     statusErr: false,
+    statusUntil: 0,
     ws: null,
     p2pPeer: null,
     p2pConn: null,
@@ -219,6 +230,9 @@
     tourShowElim: false, // toggle full Eliminated view inside Tournament Overlay
     roundsIdx: 0,
     roundsTarget: 1,
+    roundScores: [], // [{ r, s0, s1 }] history per round inside current match
+    localCountryP1: -1, // -1 = random or 0..13 flag index picked by J1 in offline Copa
+    localCountryP2: -1,
     _suddenDeathRound: false,
     _inRoundAdvance: false,
     _needsMatchRescale: false,
@@ -251,6 +265,7 @@
     camMode: 'pelota', // 'pelota' | 'jugador' | 'completa'
     playerName: 'JUGADOR',
     p2Name: 'JUGADOR 2',
+    editingPlayerIdx: 1, // 1 = J1, 2 = J2 (offline 2P customization)
     skinIdx: 0,
     animeIdx: 0,
     skinToneIdx: 0,
@@ -258,6 +273,16 @@
     jerseyIdx: 0,
     shortsIdx: 0,
     hairIdx: 0,
+    p2Look: {
+      skinIdx: 0,
+      animeIdx: 0,
+      skinToneIdx: 0,
+      avatarIdx: 0,
+      jerseyIdx: 0,
+      shortsIdx: 0,
+      hairIdx: 0,
+      customColor: [244, 63, 94]
+    },
     j2Invert: false,
     customColors: { t0s: [0, 200, 140], t1s: [244, 63, 94] },
     peerLook: null,
@@ -309,6 +334,7 @@
         jerseyIdx: state.jerseyIdx,
         shortsIdx: state.shortsIdx,
         hairIdx: state.hairIdx,
+        p2Look: state.p2Look,
         j2Invert: state.j2Invert,
         customColors: state.customColors
       }));
@@ -357,6 +383,17 @@
       if (typeof s.jerseyIdx === 'number' && JERSEY_PRESETS[s.jerseyIdx]) state.jerseyIdx = s.jerseyIdx;
       if (typeof s.shortsIdx === 'number' && SHORTS_PRESETS[s.shortsIdx]) state.shortsIdx = s.shortsIdx;
       if (typeof s.hairIdx === 'number' && HAIR_PRESETS[s.hairIdx]) state.hairIdx = s.hairIdx;
+      if (s.p2Look && typeof s.p2Look === 'object') {
+        const pl = s.p2Look;
+        if (typeof pl.skinIdx === 'number' && SKIN_PRESETS[pl.skinIdx]) state.p2Look.skinIdx = pl.skinIdx;
+        if (typeof pl.animeIdx === 'number' && ANIME_PRESETS[pl.animeIdx]) state.p2Look.animeIdx = pl.animeIdx;
+        if (typeof pl.skinToneIdx === 'number' && SKIN_TONES[pl.skinToneIdx]) state.p2Look.skinToneIdx = pl.skinToneIdx;
+        if (typeof pl.avatarIdx === 'number' && AVATAR_PRESETS[pl.avatarIdx]) state.p2Look.avatarIdx = pl.avatarIdx;
+        if (typeof pl.jerseyIdx === 'number' && JERSEY_PRESETS[pl.jerseyIdx]) state.p2Look.jerseyIdx = pl.jerseyIdx;
+        if (typeof pl.shortsIdx === 'number' && SHORTS_PRESETS[pl.shortsIdx]) state.p2Look.shortsIdx = pl.shortsIdx;
+        if (typeof pl.hairIdx === 'number' && HAIR_PRESETS[pl.hairIdx]) state.p2Look.hairIdx = pl.hairIdx;
+        if (Array.isArray(pl.customColor) && pl.customColor.length === 3) state.p2Look.customColor = pl.customColor;
+      }
       if (typeof s.j2Invert === 'boolean') state.j2Invert = s.v68Reset ? s.j2Invert : false;
       if (!s.v68Reset) {
         try {
@@ -379,6 +416,7 @@
         const inst = this.u;
         const isRagdollBody = inst && inst.type && inst.type.name === 't4' && inst.rb && inst.rb.length > 2;
         if (isRagdollBody) {
+          if (state.spectating) return; // Spectators never inject impulses!
           const team = inst.rb[2]; // 0 = P1 (Left), 1 = P2 (Right)
           if (state.mode === 'cpu') {
             if (team === 1 && !state.allowP2Impulse) return; // Replaced by enhanced per-player CPU AI
@@ -1485,9 +1523,10 @@
   lobby.id = 'swc-ingame-lobby';
   lobby.style.display = 'none';
 
-  function setStatusMsg(msg, isErr) {
+  function setStatusMsg(msg, isErr, durationMs) {
     state.statusMsg = String(msg || '');
     state.statusErr = !!isErr;
+    state.statusUntil = state.statusMsg ? (performance.now() + (durationMs || 2000)) : 0;
   }
 
   function openLobby(tabName) {
@@ -1495,7 +1534,9 @@
     state.creatingRoomConfig = (tabName === 'partido');
     state.roomSettingsOpen = false;
     state.hubTab = (tabName === 'torneo' || tabName === 'perfil') ? tabName : 'sala';
-    connectWs();
+    connectWs(() => {
+      if (state.netKind === 'ws') sendNet({ type: 'list_auto_tournaments' });
+    });
   }
 
   function closeLobby() {
@@ -1671,7 +1712,16 @@
     setMenuMode(next);
   }
 
+  function enforceTournamentRoundsCap() {
+    const isTourNow = isMenuTournament() || (state.mode === 'online' && getTournamentPreset().id !== 'off') || (state.tournament && state.tournament.active);
+    if (isTourNow && state.roundsTarget > 2) {
+      state.roundsTarget = 2;
+      state.roundsIdx = ROUNDS_PRESETS.indexOf(2);
+    }
+  }
+
   function getCurrentRulesCfg() {
+    enforceTournamentRoundsCap();
     return {
       p1: state.p1Count,
       p2: state.p2Count,
@@ -1682,14 +1732,20 @@
       ab: true,
       me: getMatchEndPreset().id,
       tn: getTournamentPreset().id,
-      rg: getRegionPreset().id
+      rg: getRegionPreset().id,
+      privMode: state.privMode || 'auto'
     };
   }
 
   function sendSyncRules() {
     if (state.mode === 'online' && state.role === 'host' && state.roomCode) {
       if (state.netKind === 'ws') {
-        sendWs({ type: 'sync_rules', cfg: getCurrentRulesCfg() });
+        sendWs({
+          type: 'sync_rules',
+          isPublic: state.isPublicRoom,
+          privMode: state.privMode || 'auto',
+          cfg: getCurrentRulesCfg()
+        });
       } else {
         reconcileLocalRosterForCfg();
         const cfg = getCurrentRulesCfg();
@@ -1815,8 +1871,14 @@
   }
 
   function cycleRounds() {
-    state.roundsIdx = (state.roundsIdx + 1) % ROUNDS_PRESETS.length;
-    state.roundsTarget = ROUNDS_PRESETS[state.roundsIdx];
+    const inTourCtx = isMenuTournament() || (getTournamentPreset().id !== 'off' && (state.lobbyOpen || state.hubTab === 'torneo'));
+    if (inTourCtx) {
+      state.roundsTarget = state.roundsTarget === 2 ? 1 : 2;
+      state.roundsIdx = ROUNDS_PRESETS.indexOf(state.roundsTarget);
+    } else {
+      state.roundsIdx = (state.roundsIdx + 1) % ROUNDS_PRESETS.length;
+      state.roundsTarget = ROUNDS_PRESETS[state.roundsIdx];
+    }
     state.round0 = 0;
     state.round1 = 0;
     saveSettings();
@@ -1839,54 +1901,69 @@
     updateNativeTitleMenu();
   }
 
+  function getEditTargetObj() {
+    if (state.editingPlayerIdx === 2 && !state.lobbyOpen) return state.p2Look;
+    return state;
+  }
+
   function cycleSkin() {
-    state.skinIdx = (state.skinIdx + 1) % SKIN_PRESETS.length;
+    const tgt = getEditTargetObj();
+    tgt.skinIdx = (tgt.skinIdx + 1) % SKIN_PRESETS.length;
     saveSettings();
-    sendMyLook();
+    if (tgt === state) { sendMyLook(); setStatusMsg(`skin: ${getActiveSkin().label}`, false, 2000); }
   }
 
   function cycleSkinTone() {
-    state.skinToneIdx = (state.skinToneIdx + 1) % SKIN_TONES.length;
+    const tgt = getEditTargetObj();
+    tgt.skinToneIdx = (tgt.skinToneIdx + 1) % SKIN_TONES.length;
     saveSettings();
-    sendMyLook();
+    if (tgt === state) { sendMyLook(); setStatusMsg(`piel: ${(SKIN_TONES[tgt.skinToneIdx] || SKIN_TONES[0]).label}`, false, 2000); }
   }
 
   function cycleAvatar() {
-    state.avatarIdx = (state.avatarIdx + 1) % AVATAR_PRESETS.length;
+    const tgt = getEditTargetObj();
+    tgt.avatarIdx = (tgt.avatarIdx + 1) % AVATAR_PRESETS.length;
     saveSettings();
-    sendMyLook();
+    if (tgt === state) { sendMyLook(); setStatusMsg(`avatar: ${AVATAR_PRESETS[tgt.avatarIdx]}`, false, 2000); }
   }
 
   function cycleJersey() {
-    state.jerseyIdx = (state.jerseyIdx + 1) % JERSEY_PRESETS.length;
+    const tgt = getEditTargetObj();
+    tgt.jerseyIdx = (tgt.jerseyIdx + 1) % JERSEY_PRESETS.length;
     saveSettings();
-    sendMyLook();
+    if (tgt === state) { sendMyLook(); setStatusMsg(`camisa: ${JERSEY_PRESETS[tgt.jerseyIdx]}`, false, 2000); }
   }
 
   function cycleShorts() {
-    state.shortsIdx = (state.shortsIdx + 1) % SHORTS_PRESETS.length;
+    const tgt = getEditTargetObj();
+    tgt.shortsIdx = (tgt.shortsIdx + 1) % SHORTS_PRESETS.length;
     saveSettings();
-    sendMyLook();
+    if (tgt === state) { sendMyLook(); setStatusMsg(`short: ${SHORTS_PRESETS[tgt.shortsIdx]}`, false, 2000); }
   }
 
   function cycleHair() {
-    state.hairIdx = (state.hairIdx + 1) % HAIR_PRESETS.length;
+    const tgt = getEditTargetObj();
+    tgt.hairIdx = (tgt.hairIdx + 1) % HAIR_PRESETS.length;
     saveSettings();
-    sendMyLook();
+    if (tgt === state) { sendMyLook(); setStatusMsg(`cabello: ${HAIR_PRESETS[tgt.hairIdx]}`, false, 2000); }
   }
 
   function cycleAnime() {
-    state.animeIdx = (state.animeIdx + 1) % ANIME_PRESETS.length;
+    const tgt = getEditTargetObj();
+    tgt.animeIdx = (tgt.animeIdx + 1) % ANIME_PRESETS.length;
     saveSettings();
-    sendMyLook();
+    if (tgt === state) { sendMyLook(); setStatusMsg(`anime: ${(ANIME_PRESETS[tgt.animeIdx] || ANIME_PRESETS[0]).label}`, false, 2000); }
   }
 
-  function getActiveAnime() {
-    return ANIME_PRESETS[state.animeIdx] || ANIME_PRESETS[0];
+  function getActiveAnimeFor(who) {
+    const cfg = (who === 2) ? state.p2Look : state;
+    return ANIME_PRESETS[cfg.animeIdx] || ANIME_PRESETS[0];
   }
 
-  function getActiveSkin() {
-    const an = getActiveAnime();
+  function getActiveSkinFor(who) {
+    const isP2 = who === 2;
+    const cfg = isP2 ? state.p2Look : state;
+    const an = getActiveAnimeFor(who);
     if (an && an.id !== 'none' && an.t0s) {
       return {
         id: 'anime_' + an.id,
@@ -1897,18 +1974,47 @@
         t1p: [255, 255, 255]
       };
     }
-    const base = SKIN_PRESETS[state.skinIdx] || SKIN_PRESETS[0];
+    const base = SKIN_PRESETS[cfg.skinIdx] || SKIN_PRESETS[0];
     if (base.id === 'custom') {
+      const col = isP2 ? (cfg.customColor || state.customColors.t1s) : state.customColors.t0s;
       return {
         id: 'custom',
         label: 'PERSONALIZADO',
-        t0s: state.customColors.t0s,
+        t0s: col,
         t0p: [255, 255, 255],
         t1s: state.customColors.t1s,
         t1p: [255, 255, 255]
       };
     }
+    if (isP2 && base.id === 'clasico') {
+      return { id: 'clasico_p2', label: 'CLÁSICO ROJO', t0s: [220, 38, 38], t0p: [255, 255, 255], t1s: [220, 38, 38], t1p: [255, 255, 255] };
+    }
     return base;
+  }
+
+  function getActiveAnime() {
+    return getActiveAnimeFor(1);
+  }
+
+  function getActiveSkin() {
+    return getActiveSkinFor(1);
+  }
+
+  function getP2Look() {
+    const cfg = state.p2Look;
+    const skin = getActiveSkinFor(2);
+    const an = getActiveAnimeFor(2);
+    return {
+      name: state.p2Name || 'JUGADOR 2',
+      t0s: skin.t0s,
+      t0p: skin.t0p,
+      an: cfg.animeIdx || 0,
+      st: (an && an.id !== 'none' && an.tone) ? -1 : (cfg.skinToneIdx || 0),
+      av: cfg.avatarIdx || 0,
+      js: cfg.jerseyIdx || 0,
+      sh: cfg.shortsIdx || 0,
+      hr: cfg.hairIdx || 0
+    };
   }
 
   // Load real game character sprites & bespoke retro 3D room backgrounds
@@ -2099,39 +2205,48 @@
   tintCanvas.width = 48;
   tintCanvas.height = 48;
   const tctx = tintCanvas.getContext('2d');
+  const _spriteTintCache = new Map();
+
+  function getTintedSpriteCanvas(img, dw, dh, rgb) {
+    if (!img || !img.complete || !img.naturalWidth) return null;
+    if (!rgb) return img;
+    const key = `${img.getAttribute('src') || 's'}_${dw}x${dh}_${rgb[0]}_${rgb[1]}_${rgb[2]}`;
+    if (_spriteTintCache.has(key)) return _spriteTintCache.get(key);
+    const c = document.createElement('canvas');
+    c.width = dw;
+    c.height = dh;
+    const cx = c.getContext('2d');
+    cx.imageSmoothingEnabled = false;
+    cx.drawImage(img, 0, 0, img.naturalWidth, img.naturalHeight, 0, 0, dw, dh);
+    cx.globalCompositeOperation = 'source-atop';
+    cx.fillStyle = `rgba(${rgb[0]},${rgb[1]},${rgb[2]},0.84)`;
+    cx.fillRect(0, 0, dw, dh);
+    if (_spriteTintCache.size > 160) _spriteTintCache.clear();
+    _spriteTintCache.set(key, c);
+    return c;
+  }
 
   function drawTintedSprite(img, dx, dy, dw, dh, rgb) {
     if (!img || !img.complete || !img.naturalWidth) return;
-    if (!rgb) {
-      octx.drawImage(img, 0, 0, img.naturalWidth, img.naturalHeight, dx, dy, dw, dh);
-      return;
-    }
-    tctx.clearRect(0, 0, 48, 48);
-    tctx.globalCompositeOperation = 'source-over';
-    tctx.drawImage(img, 0, 0, img.naturalWidth, img.naturalHeight, 0, 0, dw, dh);
-    tctx.globalCompositeOperation = 'source-atop';
-    tctx.fillStyle = `rgba(${rgb[0]},${rgb[1]},${rgb[2]},0.78)`;
-    tctx.fillRect(0, 0, dw, dh);
-    octx.drawImage(tintCanvas, 0, 0, dw, dh, dx, dy, dw, dh);
+    const src = getTintedSpriteCanvas(img, dw, dh, rgb);
+    if (!src) return;
+    octx.drawImage(src, 0, 0, src.width || dw, src.height || dh, dx, dy, dw, dh);
+  }
+
+  function drawTintedSpriteAnchor(img, x, y, q, dw, dh, ax, ay, rgb, facing) {
+    if (!img || !img.complete || !img.naturalWidth) return;
+    const src = getTintedSpriteCanvas(img, dw, dh, rgb);
+    if (!src) return;
+    octx.save();
+    octx.translate(x, y);
+    octx.rotate(q || 0);
+    if (facing === -1) octx.scale(-1, 1);
+    octx.drawImage(src, 0, 0, src.width || dw, src.height || dh, -dw * ax, -dh * ay, dw, dh);
+    octx.restore();
   }
 
   function drawTintedSpriteRot(img, cx, cy, q, dw, dh, rgb) {
-    if (!img || !img.complete || !img.naturalWidth) return;
-    octx.save();
-    octx.translate(cx, cy);
-    octx.rotate(q || 0);
-    if (!rgb) {
-      octx.drawImage(img, 0, 0, img.naturalWidth, img.naturalHeight, -dw / 2, -dh / 2, dw, dh);
-    } else {
-      tctx.clearRect(0, 0, 48, 48);
-      tctx.globalCompositeOperation = 'source-over';
-      tctx.drawImage(img, 0, 0, img.naturalWidth, img.naturalHeight, 0, 0, dw, dh);
-      tctx.globalCompositeOperation = 'source-atop';
-      tctx.fillStyle = `rgba(${rgb[0]},${rgb[1]},${rgb[2]},0.82)`;
-      tctx.fillRect(0, 0, dw, dh);
-      octx.drawImage(tintCanvas, 0, 0, dw, dh, -dw / 2, -dh / 2, dw, dh);
-    }
-    octx.restore();
+    drawTintedSpriteAnchor(img, cx, cy, q, dw, dh, 0.5, 0.5, rgb, 1);
   }
 
   function hexToRgb(hex) {
@@ -2148,9 +2263,15 @@
   colorInput1.style.cssText = 'position:fixed;left:-9999px;top:-9999px;opacity:0;';
   document.body.appendChild(colorInput1);
   colorInput1.addEventListener('input', () => {
-    state.customColors.t0s = hexToRgb(colorInput1.value);
+    const rgb = hexToRgb(colorInput1.value);
+    if (state.editingPlayerIdx === 2 && !state.lobbyOpen) {
+      state.p2Look.customColor = rgb;
+      state.customColors.t1s = rgb;
+    } else {
+      state.customColors.t0s = rgb;
+    }
     saveSettings();
-    sendMyLook();
+    if (state.editingPlayerIdx !== 2 || state.lobbyOpen) sendMyLook();
   });
 
   const colorInput2 = document.createElement('input');
@@ -2342,7 +2463,10 @@
     // Finish active inline edit if clicking outside the active text box
     if (state.editingField === 'name' && !(state.hubTab === 'perfil' && pt.x >= 36 && pt.x <= 246 && pt.y >= 292 && pt.y <= 328)) {
       finishInlineEdit();
-    } else if (state.editingField === 'code' && !(state.hubTab === 'sala' && !state.roomCode && !state.creatingRoomConfig && pt.x >= 28 && pt.x <= 214 && pt.y >= 170 && pt.y <= 204)) {
+    } else if (state.editingField === 'code' && !(
+      (state.hubTab === 'sala' && !state.roomCode && !state.creatingRoomConfig && pt.x >= 28 && pt.x <= 214 && pt.y >= 170 && pt.y <= 204) ||
+      (state.hubTab === 'torneo' && !state.activeAutoCup && pt.x >= 24 && pt.x <= 210 && pt.y >= 310 && pt.y <= 344)
+    )) {
       finishInlineEdit();
     } else if (state.editingField === 'wsip' && !(state.hubTab === 'sala' && !state.roomCode && !state.creatingRoomConfig && pt.x >= 28 && pt.x <= 330 && pt.y >= 262 && pt.y <= 294)) {
       finishInlineEdit();
@@ -2364,21 +2488,33 @@
     // 3-Tab Navigation Bar (y: 48..74): SALAS | TORNEO | PERFIL
     if (pt.y >= 48 && pt.y <= 74) {
       if (pt.x >= 16 && pt.x <= 234) { state.hubTab = 'sala'; return; }
-      if (pt.x >= 241 && pt.x <= 459) { state.hubTab = 'torneo'; return; }
+      if (pt.x >= 241 && pt.x <= 459) {
+        state.hubTab = 'torneo';
+        if (state.netKind === 'ws') sendWs({ type: 'list_auto_tournaments' });
+        return;
+      }
       if (pt.x >= 466 && pt.x <= 684) { state.hubTab = 'perfil'; return; }
     }
 
     // TAB 1: SALAS (Create w/ unfolded match options, Join, Filter Public Rooms, Waiting Room)
     if (state.hubTab === 'sala') {
       if (!state.roomCode) {
+        if (state.joinPendingRoom && pt.y >= 304 && pt.y <= 346 && pt.x >= 24 && pt.x <= 334) {
+          state.joinPendingRoom = null;
+          setStatusMsg('solicitud cancelada', false, 2000);
+          return;
+        }
         if (pt.x >= 24 && pt.x <= 334) {
           if (state.creatingRoomConfig) {
             // 2-col compact match config grid (rows at y: 104, 144, 184, 224, h: 32)
             const colL = pt.x >= 26 && pt.x <= 174;
             const colR = pt.x >= 182 && pt.x <= 330;
             if (pt.y >= 104 && pt.y <= 136) {
-              if (colL) state.isPublicRoom = !state.isPublicRoom;
-              else if (colR) cycleTeams();
+              if (colL) {
+                if (state.isPublicRoom) { state.isPublicRoom = false; state.privMode = 'auto'; }
+                else if (state.privMode === 'auto') { state.privMode = 'approval'; }
+                else { state.isPublicRoom = true; state.privMode = 'auto'; }
+              } else if (colR) cycleTeams();
               return;
             }
             if (pt.y >= 144 && pt.y <= 176) {
@@ -2407,6 +2543,7 @@
                 else connectWs(() => sendWs({
                   type: 'create_room',
                   isPublic: state.isPublicRoom,
+                  privMode: state.privMode || 'auto',
                   hostName: state.playerName,
                   look: getMyLook(),
                   cfg: getCurrentRulesCfg()
@@ -2421,14 +2558,19 @@
               return;
             }
             if (pt.y >= 170 && pt.y <= 204) {
-              if (pt.x <= 214) {
-                startInlineEdit('code', { x: 28, y: 170, w: 186, h: 34 });
-              } else if (pt.x >= 222) {
+              if (pt.x <= 198) {
+                startInlineEdit('code', { x: 28, y: 170, w: 170, h: 34 });
+              } else if (pt.x >= 202 && pt.x <= 278) {
                 finishInlineEdit();
                 const code = (state.joinCodeInput || '').trim().toUpperCase();
                 if (code.length < 4) setStatusMsg('ingresa 4 letras', true);
                 else if (state.netKind === 'p2p') startP2PGuest(code);
                 else connectWs(() => sendWs({ type: 'join_room', code, playerName: state.playerName, look: getMyLook() }));
+              } else if (pt.x > 278) {
+                finishInlineEdit();
+                const code = (state.joinCodeInput || '').trim().toUpperCase();
+                if (code.length < 4) setStatusMsg('ingresa codigo para ver', true);
+                else connectWs(() => sendWs({ type: 'spectate_room', code }));
               }
               return;
             }
@@ -2517,6 +2659,18 @@
             return;
           }
         }
+        // Waiting Room Pending Approval Buttons (Host accepts/rejects private room entries)
+        if (state.role === 'host' && state.pendingJoinRequests && state.pendingJoinRequests.length > 0 && pt.y >= 314 && pt.y <= 348 && pt.x >= 364 && pt.x <= 670) {
+          const req = state.pendingJoinRequests[0];
+          if (pt.x >= 554 && pt.x <= 610) {
+            sendWs({ type: 'join_decision', peerId: req.id, accept: true });
+            return;
+          }
+          if (pt.x >= 614 && pt.x <= 670) {
+            sendWs({ type: 'join_decision', peerId: req.id, accept: false });
+            return;
+          }
+        }
         if (pt.x >= 364 && pt.x <= 670) {
           if (pt.y >= 130 && pt.y <= 168) {
             state.roomSettingsOpen = !state.roomSettingsOpen;
@@ -2553,20 +2707,126 @@
       return;
     }
 
-    // TAB 2: TORNEO
+    // TAB 2: TORNEO (Auto-Tournaments del Juego + Voting 6s + Spectate + Friend Cups 4/6/8/16/32)
     if (state.hubTab === 'torneo') {
+      const cup = state.activeAutoCup;
+      if (cup) {
+        // Active Live Tournament View
+        if ((cup.status === 'playing' || cup.status === 'between') && pt.x >= 24 && pt.x <= 332 && pt.y >= 112 && pt.y <= 340) {
+          const pairs = (cup.bracket || []).slice(0, 6);
+          const idxM = Math.floor((pt.y - 112) / 38);
+          const m = pairs[idxM];
+          if (m && m.status === 'playing' && m.roomCode && pt.x >= 264) {
+            sendWs({ type: 'spectate_room', code: m.roomCode, autoTid: cup.tid, autoMatchId: m.id });
+            return;
+          }
+        }
+        if (pt.x >= 360 && pt.x <= 672) {
+          if (cup.status === 'voting' && pt.y >= 142 && pt.y <= 264) {
+            const voteOpts = ['t90', 't25', 't120', 'gg', 'g3', 'g5'];
+            const col = pt.x < 464 ? 0 : (pt.x < 568 ? 1 : 2);
+            const row = pt.y < 204 ? 0 : 1;
+            const pick = voteOpts[row * 3 + col];
+            if (pick) sendWs({ type: 'vote_auto_tournament', tid: cup.tid, me: pick });
+            return;
+          }
+          if (cup.status === 'lobby' && pt.y >= 216 && pt.y <= 262) {
+            sendWs({ type: 'start_auto_vote', tid: cup.tid });
+            return;
+          }
+          if (cup.status === 'playing' && pt.y >= 216 && pt.y <= 262) {
+            const liveM = (cup.bracket || []).find((m) => m.status === 'playing' && m.roomCode);
+            if (liveM) sendWs({ type: 'spectate_room', code: liveM.roomCode, autoTid: cup.tid, autoMatchId: liveM.id });
+            else setStatusMsg('no hay partidos en curso', true, 1600);
+            return;
+          }
+          if (pt.y >= 282 && pt.y <= 326) {
+            sendWs({ type: 'leave_auto_tournament', tid: cup.tid });
+            state.activeAutoCup = null;
+            state.activeAutoMatchId = null;
+            setStatusMsg('saliste del torneo', false, 2000);
+            return;
+          }
+        }
+        return;
+      }
+
+      // Tournament Directory (Left) + Create Friend/Classic Cup (Right)
+      if (pt.x >= 22 && pt.x <= 334) {
+        if (pt.x >= 232 && pt.y >= 84 && pt.y <= 108) {
+          connectWs(() => sendWs({ type: 'list_auto_tournaments' }));
+          setStatusMsg('actualizando torneos...', false, 1600);
+          return;
+        }
+        const list = (state.autoTournaments || []).slice(0, 4);
+        if (pt.y >= 114 && pt.y <= 298) {
+          const idx = Math.floor((pt.y - 114) / 46);
+          const item = list[idx];
+          if (item && item.status === 'lobby') {
+            connectWs(() => sendWs({ type: 'join_auto_tournament', tid: item.tid, playerName: state.playerName, look: getMyLook() }));
+            return;
+          }
+        }
+        if (pt.y >= 310 && pt.y <= 344) {
+          if (pt.x <= 212) {
+            startInlineEdit('code', { x: 24, y: 310, w: 186, h: 32 });
+          } else {
+            finishInlineEdit();
+            const code = (state.joinCodeInput || '').trim().toUpperCase();
+            if (code.length < 4) setStatusMsg('ingresa 4 letras del torneo', true);
+            else connectWs(() => sendWs({ type: 'join_auto_tournament', code, playerName: state.playerName, look: getMyLook() }));
+          }
+          return;
+        }
+      }
+
       if (state.roomCode && state.role === 'guest') {
-        if (pt.x >= 294 && pt.x <= 666 && pt.y >= 118 && pt.y <= 260) {
+        if (pt.x >= 354 && pt.x <= 676 && pt.y >= 112 && pt.y <= 280) {
           setStatusMsg('solo el anfitrion edita el torneo', true);
           return;
         }
       }
-      if (pt.x >= 294 && pt.x <= 666) {
-        if (pt.y >= 118 && pt.y <= 156) { cycleRegion(); return; }
-        if (pt.y >= 170 && pt.y <= 208) { cycleTournament(); return; }
-        if (pt.y >= 222 && pt.y <= 260) { cycleMatchEnd(); return; }
-        if (pt.y >= 280 && pt.y <= 324) {
+      if (pt.x >= 354 && pt.x <= 676) {
+        const colL = pt.x <= 512;
+        if (pt.y >= 112 && pt.y <= 146) {
+          if (colL) cycleRegion();
+          else {
+            const sizes = [4, 6, 8, 16, 32];
+            state.friendCupSize = sizes[(sizes.indexOf(state.friendCupSize) + 1) % sizes.length];
+          }
+          return;
+        }
+        if (pt.y >= 152 && pt.y <= 186) {
+          if (colL) {
+            state.roundsTarget = state.roundsTarget === 2 ? 1 : 2;
+            state.roundsIdx = ROUNDS_PRESETS.indexOf(state.roundsTarget);
+          } else {
+            state.friendCupPublic = !state.friendCupPublic;
+          }
+          return;
+        }
+        if (pt.y >= 192 && pt.y <= 226) {
+          if (colL) cycleTournament();
+          else cycleMatchEnd();
+          return;
+        }
+        if (pt.y >= 236 && pt.y <= 278) {
+          saveSettings();
+          connectWs(() => sendWs({
+            type: 'create_auto_tournament',
+            size: state.friendCupSize,
+            rounds: state.roundsTarget === 2 ? 2 : 1,
+            isPublic: state.friendCupPublic,
+            rg: getRegionPreset().id,
+            me: getMatchEndPreset().id,
+            playerName: state.playerName,
+            look: getMyLook()
+          }));
+          return;
+        }
+        if (pt.y >= 288 && pt.y <= 326) {
           if (state.tournamentIdx === 0) state.tournamentIdx = 1;
+          enforceTournamentRoundsCap();
           saveSettings();
           sendSyncRules();
           if (state.roomCode) {
@@ -2578,6 +2838,7 @@
             else connectWs(() => sendWs({
               type: 'create_room',
               isPublic: state.isPublicRoom,
+              privMode: state.privMode || 'auto',
               hostName: state.playerName,
               look: getMyLook(),
               cfg: getCurrentRulesCfg()
@@ -2670,7 +2931,8 @@
       const normY = sPt.y * (400 / lhL);
       const isTextFieldTap =
         (state.hubTab === 'perfil' && normX >= 36 && normX <= 246 && normY >= 292 && normY <= 328) ||
-        (state.hubTab === 'sala' && !state.roomCode && !state.creatingRoomConfig && normX >= 28 && normX <= 214 && normY >= 170 && normY <= 204) ||
+        (state.hubTab === 'sala' && !state.roomCode && !state.creatingRoomConfig && normX >= 28 && normX <= 198 && normY >= 170 && normY <= 204) ||
+        (state.hubTab === 'torneo' && !state.activeAutoCup && normX >= 24 && normX <= 212 && normY >= 310 && normY <= 344) ||
         (state.hubTab === 'sala' && !state.roomCode && !state.creatingRoomConfig && state.netKind !== 'p2p' && normX >= 28 && normX <= 330 && normY >= 262 && normY <= 294 && (state.netKind === 'ws' || normX > 190));
       e.stopImmediatePropagation();
       e.stopPropagation();
@@ -2703,11 +2965,12 @@
             const cx0 = startX + c * (cellW + gapX);
             const cy0 = startY + r * (cellH + gapY);
             if (normS.x >= cx0 && normS.x <= cx0 + cellW && normS.y >= cy0 && normS.y <= cy0 + cellH) {
-              state.animeIdx = idx;
+              const tgt = getEditTargetObj();
+              tgt.animeIdx = idx;
               saveSettings();
-              sendMyLook();
+              if (tgt === state) sendMyLook();
               state.animeGalleryOpen = false;
-              showInGameToast(`✨ SKIN ANIME: ${ANIME_PRESETS[idx].label}`, 1600);
+              showInGameToast(`✨ SKIN ANIME ${tgt === state.p2Look ? 'J2 ' : ''}: ${ANIME_PRESETS[idx].label}`, 1600);
               return true;
             }
           }
@@ -2723,7 +2986,7 @@
       if (state.editingField === 'p2name' && !(pt.x >= 514 && pt.x <= 684 && pt.y >= 176 && pt.y <= 210)) {
         finishInlineEdit();
       }
-      // Right-column Settings: Visual Anime Gallery + Offline Tournament + Region + J2 Name
+      // Right-column Settings: Visual Anime Gallery + Active Profile J1/J2 Switch + Reset J2 + J2 Name (NO redundant Torneo/Copa buttons!)
       if (pt.x >= 514 && pt.x <= 684) {
         const hitRight = (fn) => {
           e.stopImmediatePropagation();
@@ -2732,9 +2995,14 @@
           if (shouldFireMenuTap(e, pt)) fn();
         };
         if (pt.y >= 44 && pt.y <= 78) { hitRight(() => { state.animeGalleryOpen = true; }); return true; }
-        if (pt.y >= 88 && pt.y <= 122) { hitRight(() => cycleTournament(false)); return true; }
-        if (pt.y >= 132 && pt.y <= 166) { hitRight(cycleRegion); return true; }
-        if (state.mode === 'local' && pt.y >= 176 && pt.y <= 210) {
+        if (pt.y >= 88 && pt.y <= 122) {
+          hitRight(() => {
+            state.editingPlayerIdx = state.editingPlayerIdx === 2 ? 1 : 2;
+            showInGameToast(`🎨 Editando perfil de ${state.editingPlayerIdx === 2 ? (state.p2Name || 'JUGADOR 2') : (state.playerName || 'JUGADOR 1')}`, 1600);
+          });
+          return true;
+        }
+        if (pt.y >= 176 && pt.y <= 210) {
           e.stopImmediatePropagation();
           e.stopPropagation();
           if (shouldFireMenuTap(e, pt)) startInlineEdit('p2name', { x: 514, y: 176, w: 170, h: 34 });
@@ -2787,8 +3055,13 @@
           if (shouldFireMenuTap(e, pt)) editPlayerName({ x: 18, y: 294, w: 176, h: 24 });
           return true;
         }
-        if (SKIN_PRESETS[state.skinIdx].id === 'custom' && pt.y >= 321 && pt.y <= 345) {
-          hitLeft(() => { colorInput1.value = rgbToHex(state.customColors.t0s); colorInput1.click(); });
+        if (SKIN_PRESETS[getEditTargetObj().skinIdx].id === 'custom' && pt.y >= 321 && pt.y <= 345) {
+          hitLeft(() => {
+            const tgt = getEditTargetObj();
+            const curRgb = tgt === state.p2Look ? (tgt.customColor || state.customColors.t1s) : state.customColors.t0s;
+            colorInput1.value = rgbToHex(curRgb);
+            colorInput1.click();
+          });
           return true;
         }
         if (pt.y >= 348 && pt.y <= 378) { hitLeft(cyclePropScale); return true; }
@@ -2991,12 +3264,64 @@
       return;
     }
 
-    // World Cup Random Team Draw Roulette: allow fast-skip by tapping in Offline mode (Online keeps synchronized draw)
+    // Passive Read-Only Spectator Mode: block all match clicks/impulses while allowing Next-Match / Exit pills
+    if (state.spectating) {
+      e.stopImmediatePropagation();
+      e.stopPropagation();
+      e.preventDefault();
+      if (sPt.y >= 8 && sPt.y <= 32) {
+        if (state.activeAutoCup && sPt.x >= 184 && sPt.x <= 268) {
+          cycleSpectateAutoMatch();
+        } else if (sPt.x >= 14 && sPt.x <= 178) {
+          leaveSpectateNow();
+        }
+      }
+      return;
+    }
+
+    // World Cup Free Country Pick (Offline) / Random Team Draw Roulette:
     if (state.teamDrawAnim && performance.now() < state.teamDrawAnim.until) {
       e.stopImmediatePropagation();
       e.stopPropagation();
       e.preventDefault();
+      const td = state.teamDrawAnim;
       if (state.mode !== 'online') {
+        if (td.stage === 'pick') {
+          const normD = { x: sPt.x * (700 / (sPt.lw || 700)), y: sPt.y * (400 / (sPt.lh || 400)) };
+          // Click on 7x2 flag cards (bx=26+col*94, by=58+row*92, w=86, h=80) -> select nation!
+          let pickedFlag = -1;
+          for (let fi = 0; fi < NATIVE_FLAGS.length; fi++) {
+            const col = fi % 7, row = Math.floor(fi / 7);
+            const bx = 26 + col * 94, by = 58 + row * 92;
+            if (normD.x >= bx && normD.x <= bx + 86 && normD.y >= by && normD.y <= by + 80) {
+              pickedFlag = fi;
+              break;
+            }
+          }
+          if (pickedFlag !== -1) {
+            applyLocalCountrySelection(td.pickWho || 1, pickedFlag);
+            if (td.is2p && td.pickWho !== 2) {
+              td.pickWho = 2;
+              td.until = performance.now() + 6500;
+              showInGameToast(`🏳️ J1: ${NATIVE_FLAGS[pickedFlag].name} · AHORA ELIGE J2`, 1800);
+            } else {
+              // Start random Group Draw spin!
+              td.stage = 'spin';
+              td.startedAt = performance.now();
+              td.until = performance.now() + 1400;
+              playGameSound('drum-roll', -4);
+            }
+            return;
+          }
+          // Clicking Confirm button (x: 130..570, y: 344..384) -> jump into group spin; tapping outside skips all!
+          if (normD.y >= 336 && normD.y <= 384 && normD.x >= 130 && normD.x <= 570) {
+            td.stage = 'spin';
+            td.startedAt = performance.now();
+            td.until = performance.now() + 1200;
+            playGameSound('drum-roll', -4);
+            return;
+          }
+        }
         finishTeamDrawAnim();
       }
       return;
@@ -3069,6 +3394,7 @@
   }
 
   function handlePointerMove(e) {
+    if (state.spectating) return;
     if (!p2Drag.active) return;
     if (p2Drag.pointerId !== null && e.pointerId != null && p2Drag.pointerId !== e.pointerId) return;
     if (state.mode === 'online' && state.role === 'guest') {
@@ -3099,6 +3425,11 @@
   }
 
   function handlePointerUp(e) {
+    if (state.spectating) {
+      p2Drag.active = false;
+      p2Drag.pointerId = null;
+      return;
+    }
     if (!p2Drag.active) return;
     if (p2Drag.pointerId !== null && e.pointerId != null && p2Drag.pointerId !== e.pointerId) return;
     p2Drag.active = false;
@@ -3158,6 +3489,10 @@
       state.exitMenuOpen = state.exitMenuOpen ? false : 'confirm';
       return;
     }
+    if (state.spectating) {
+      e.preventDefault();
+      return;
+    }
     if ((e.code === 'KeyQ' || e.code === 'Tab') && hasTeammateBotsForMe()) {
       e.preventDefault();
       switchManualBot();
@@ -3178,6 +3513,7 @@
 
   window.addEventListener('keyup', (e) => {
     kb.keys.delete(e.code);
+    if (state.spectating) { kb.p1.charging = false; kb.p2.charging = false; return; }
     if (e.code === 'Space' && kb.p1.charging) {
       kb.p1.charging = false;
       const imp = clamp(kb.p1.power, 25, 250) / 25;
@@ -3853,6 +4189,10 @@
     const isOffline = Boolean(offlineBaseMode) || state.mode !== 'online';
     const baseMode = offlineBaseMode || state.mode;
     const is2pLocal = isOffline && baseMode === 'local';
+    if (state.roundsTarget > 2) {
+      state.roundsTarget = 2;
+      state.roundsIdx = ROUNDS_PRESETS.indexOf(2);
+    }
 
     let p1Club = isOffline ? buildLocalClubName(state.playerName, 'J1') : buildOnlineTeamName(0);
     let p2Club = is2pLocal ? buildLocalClubName(state.p2Name, 'J2') : null;
@@ -3874,20 +4214,45 @@
       const rIdx = Math.floor(Math.random() * (k + 1));
       const tmpN = pool[k]; pool[k] = pool[rIdx]; pool[rIdx] = tmpN;
     }
-    const p1Nation = pool[0] || NATIVE_FLAGS[Math.floor(Math.random() * NATIVE_FLAGS.length)].name;
-    const p2Nation = pool[1] || NATIVE_FLAGS[Math.floor(Math.random() * NATIVE_FLAGS.length)].name;
+    const p1Nation = (isOffline && state.localCountryP1 >= 0 && NATIVE_FLAGS[state.localCountryP1])
+      ? NATIVE_FLAGS[state.localCountryP1].name
+      : (pool[0] || NATIVE_FLAGS[Math.floor(Math.random() * NATIVE_FLAGS.length)].name);
+    const p2Nation = (isOffline && state.localCountryP2 >= 0 && NATIVE_FLAGS[state.localCountryP2])
+      ? NATIVE_FLAGS[state.localCountryP2].name
+      : (pool[1] || NATIVE_FLAGS[Math.floor(Math.random() * NATIVE_FLAGS.length)].name);
     const p1FlagIdx = resolveFlagIdxForName(p1Nation);
     const p2FlagIdx = resolveFlagIdxForName(p2Nation);
 
     const totalTeams = tp.groups > 0 ? tp.groups * 4 : tp.koSize;
     const teams = new Array(totalTeams).fill('');
-    teams[0] = p1Club;
-    if (is2pLocal) {
-      // Put J2 in Group B (index 4) or start of opposite KO bracket half (totalTeams / 2) so they only clash in GRAN FINAL!
-      const p2Seat = tp.groups > 0 ? Math.min(totalTeams - 1, 4) : Math.floor(totalTeams / 2);
-      teams[p2Seat] = p2Club;
-    } else if (redClub) {
-      teams[1] = redClub;
+    // Randomize WHICH group (A, B, C, D...) players drop into! (keep P1 in Top Half even groups & P2 in Opposite half odd groups when 2P)
+    let p1Seat = 0;
+    if (tp.groups > 0) {
+      const evenGroups = [];
+      const allGroups = [];
+      for (let g = 0; g < tp.groups; g++) {
+        allGroups.push(g);
+        if (g % 2 === 0) evenGroups.push(g);
+      }
+      const p1GroupPick = is2pLocal
+        ? evenGroups[Math.floor(Math.random() * evenGroups.length)]
+        : allGroups[Math.floor(Math.random() * allGroups.length)];
+      p1Seat = p1GroupPick * 4;
+      teams[p1Seat] = p1Club;
+      if (is2pLocal) {
+        const oddGroups = allGroups.filter((g) => g % 2 === 1);
+        const p2GroupPick = oddGroups.length ? oddGroups[Math.floor(Math.random() * oddGroups.length)] : Math.min(tp.groups - 1, 1);
+        teams[p2GroupPick * 4] = p2Club;
+      } else if (redClub) {
+        teams[p1Seat + 1] = redClub;
+      }
+    } else {
+      teams[0] = p1Club;
+      if (is2pLocal) {
+        teams[Math.floor(totalTeams / 2)] = p2Club;
+      } else if (redClub) {
+        teams[1] = redClub;
+      }
     }
     let pi = 0;
     for (let i = 0; i < totalTeams; i++) {
@@ -3903,6 +4268,7 @@
     if (p2Club) teamFlags[String(p2Club).toUpperCase()] = p2FlagIdx;
     if (redClub) teamFlags[String(redClub).toUpperCase()] = resolveFlagIdxForName(p2Nation);
 
+    const assignedGrpIdx = tp.groups > 0 ? Math.floor(p1Seat / 4) : 0;
     const t = {
       active: true,
       isOffline,
@@ -3917,6 +4283,7 @@
       p1FlagIdx,
       p2FlagIdx,
       teamFlags,
+      assignedGroupLetter: tp.groups > 0 ? String.fromCharCode(65 + assignedGrpIdx) : '',
       p1Alive: true,
       p2Alive: is2pLocal,
       activeTurn: 'p1', // 'p1' | 'p2' | 'final_h2h'
@@ -3933,12 +4300,14 @@
       shortTitle: '',
       matchday: 1,
       myClub: p1Club,
-      oppName: teams[1],
+      oppName: teams[p1Seat + 1] || teams[1],
       groups: [],
       bracket: [],
       eliminatedList: [],
+      recentMatches: [],
       status: 'playing',
       champion: '',
+      championRounds: [],
       overlayOpen: false,
       autoNextAt: 0
     };
@@ -3978,11 +4347,22 @@
     else { a.pe++; b.pe++; a.pts += 1; b.pts += 1; }
   }
 
-  function advanceTournamentAfterMatch(s0, s1) {
+  function advanceTournamentAfterMatch(s0, s1, roundScores) {
     const t = state.tournament;
     if (!t || !t.active) return false;
     const order = ['r32', 'r16', 'qf', 'sf', 'final'];
     const myWonMatch = s0 > s1 || (s0 === s1 && state.round0 > state.round1);
+    const rsCopy = Array.isArray(roundScores) && roundScores.length ? roundScores.slice() : [{ r: 1, s0, s1 }];
+    t.recentMatches = t.recentMatches || [];
+    t.recentMatches.push({
+      phase: t.shortTitle || t.phase,
+      a: t.myClub,
+      b: t.oppName,
+      sa: state.roundsTarget > 1 ? state.round0 : s0,
+      sb: state.roundsTarget > 1 ? state.round1 : s1,
+      rs: rsCopy
+    });
+    if (t.recentMatches.length > 8) t.recentMatches.shift();
 
     // Offline 2P Local Dual-Bracket Turn Handling
     if (t.isOffline && t.is2p) {
@@ -4082,8 +4462,10 @@
           const fs1 = s0 === s1 ? (myWonMatch ? s1 : s1 + 1) : s1;
           if (fp) {
             fp.sa = fs0; fp.sb = fs1;
+            fp.rs = rsCopy;
             fp.winner = fs0 > fs1 ? fp.a : fp.b;
           }
+          t.championRounds = rsCopy;
           t.status = 'champion';
           t.champion = fp ? fp.winner : t.p1Club;
           state.mode = t.baseMode;
@@ -4099,6 +4481,7 @@
             const fS1 = s0 === s1 ? (myWonMatch ? s1 : s1 + 1) : s1;
             pr.sa = isA ? fS0 : fS1;
             pr.sb = isA ? fS1 : fS0;
+            pr.rs = rsCopy;
             pr.winner = pr.sa > pr.sb ? pr.a : pr.b;
             t.phasePlayed[prIdx] = true;
           }
@@ -4195,15 +4578,17 @@
         [[0, 3], [1, 2]]
       ];
       const sch = schedules[t.matchday - 1] || schedules[0];
+      const myLoc = findTeamMatchInGroups(t, t.myClub) || { gIdx: 0, rowIdx: 0 };
       for (let g = 0; g < t.groups.length; g++) {
         const rows = t.groups[g].rows;
-        if (g === 0) {
-          const oppIdx = rows.findIndex((r) => r.name === t.oppName);
-          const pairA = [0, oppIdx > 0 ? oppIdx : 1];
-          const rem = [1, 2, 3].filter((x) => x !== pairA[1]);
-          applyGroupResult(rows, pairA[0], pairA[1], s0, s1);
-          const [rb0, rb1] = simScorePair(false);
-          applyGroupResult(rows, rem[0], rem[1], rb0, rb1);
+        if (g === myLoc.gIdx) {
+          const { oppIdx } = getGroupMatchOpponent(rows, myLoc.rowIdx, t.matchday);
+          applyGroupResult(rows, myLoc.rowIdx, oppIdx, s0, s1);
+          const rem = [0, 1, 2, 3].filter((x) => x !== myLoc.rowIdx && x !== oppIdx);
+          if (rem.length === 2) {
+            const [rb0, rb1] = simScorePair(false);
+            applyGroupResult(rows, rem[0], rem[1], rb0, rb1);
+          }
         } else {
           for (let m = 0; m < sch.length; m++) {
             const [ra, rb] = simScorePair(false);
@@ -4214,8 +4599,9 @@
 
       if (t.matchday < 3) {
         t.matchday++;
-        const nextOppIdx = t.matchday;
-        t.oppName = (t.groups[0].rows[nextOppIdx] && t.groups[0].rows[nextOppIdx].name) || 'CPU';
+        const myRows = t.groups[myLoc.gIdx].rows;
+        const { oppIdx: nextOppIdx } = getGroupMatchOpponent(myRows, myLoc.rowIdx, t.matchday);
+        t.oppName = (myRows[nextOppIdx] && myRows[nextOppIdx].name) || 'CPU';
         t.status = 'between';
       } else {
         const firsts = [], seconds = [];
@@ -4228,7 +4614,7 @@
             t.eliminatedList.push({ name: t.groups[g].rows[er].name, phase: `GRP ${t.groups[g].letter}`, pts: t.groups[g].rows[er].pts });
           }
         }
-        const myPos = t.groups[0].rows.findIndex((r) => r.name === t.myClub);
+        const myPos = t.groups[myLoc.gIdx].rows.findIndex((r) => r.name === t.myClub);
         const koPairs = [];
         for (let g = 0; g < t.groups.length; g += 2) {
           koPairs.push({ a: firsts[g], b: seconds[g + 1] || seconds[g], sa: null, sb: null, winner: null });
@@ -4265,8 +4651,10 @@
       if (p0) {
         p0.sa = finalS0;
         p0.sb = finalS1;
+        p0.rs = rsCopy;
         p0.winner = finalS0 > finalS1 ? p0.a : p0.b;
       }
+      if (t.phase === 'final' || t.bracket.length <= 1) t.championRounds = rsCopy;
       for (let i = 1; i < t.bracket.length; i++) {
         const bp = t.bracket[i];
         const [bsa, bsb] = simScorePair(true);
@@ -4354,6 +4742,9 @@
       p2FlagIdx: t.p2FlagIdx,
       teamFlags: t.teamFlags || {},
       eliminatedList: (t.eliminatedList || []).slice(-18),
+      recentMatches: (t.recentMatches || []).slice(-8),
+      championRounds: t.championRounds || [],
+      assignedGroupLetter: t.assignedGroupLetter || '',
       groups: t.groups ? t.groups.slice(0, 8) : [],
       bracket: t.bracket ? t.bracket.slice(0, 16) : [],
       status: t.status,
@@ -4448,6 +4839,9 @@
   function resetMatchRuntimeCounters() {
     clearPendingMatchTimers();
     resetPartitaLayerScale();
+    if (state.currentRound <= 1 && !state._suddenDeathRound) {
+      state.roundScores = [];
+    }
     state.lastScore0 = 0;
     state.lastScore1 = 0;
     state.lastBallUid = 0;
@@ -4521,6 +4915,30 @@
     }
   }
 
+  function applyLocalCountrySelection(who, flagIdx) {
+    const t = state.tournament;
+    const fObj = NATIVE_FLAGS[flagIdx % NATIVE_FLAGS.length];
+    if (!fObj) return;
+    if (who === 2) state.localCountryP2 = flagIdx;
+    else state.localCountryP1 = flagIdx;
+    if (t && t.active) {
+      if (who === 2 && t.p2Club) {
+        t.p2Nation = fObj.name;
+        t.p2FlagIdx = flagIdx;
+        t.teamFlags[String(t.p2Club).toUpperCase()] = flagIdx;
+      } else {
+        t.p1Nation = fObj.name;
+        t.p1FlagIdx = flagIdx;
+        t.teamFlags[String(t.p1Club).toUpperCase()] = flagIdx;
+        if (state.teamDrawAnim) {
+          state.teamDrawAnim.p1FlagIdx = flagIdx;
+          state.teamDrawAnim.finalSlot = flagIdx % NATIVE_FLAGS.length;
+          state.teamDrawAnim.myNation = fObj.name;
+        }
+      }
+    }
+  }
+
   function startTeamDrawAnim(t) {
     if (!t || !t.active) return;
     const now = performance.now();
@@ -4531,25 +4949,31 @@
       steps.push(Math.floor(Math.random() * NATIVE_FLAGS.length));
     }
     steps.push(myFlag % NATIVE_FLAGS.length);
+    const isOfflinePick = Boolean(t.isOffline && t.isOffline === true);
     state.teamDrawAnim = {
       startedAt: now,
-      until: now + 1650,
+      until: now + (isOfflinePick ? 2600 : 1650),
+      stage: isOfflinePick ? 'pick' : 'spin',
+      pickWho: 1,
       steps,
       finalSlot: myFlag % NATIVE_FLAGS.length,
       p1FlagIdx: myFlag,
       oppFlagIdx: oppFlag,
+      assignedGroupLetter: t.assignedGroupLetter || '',
       cupName: t.cupName || 'COPA MUNDIAL',
       myClub: t.myClub,
       oppName: t.oppName,
       myNation: t.p1Nation || NATIVE_FLAGS[myFlag % NATIVE_FLAGS.length].name,
-      oppNation: NATIVE_FLAGS[oppFlag % NATIVE_FLAGS.length].name,
+      oppNation: t.oppName,
       is2p: Boolean(t.is2p),
       drumPlayed: false,
       thudPlayed: false
     };
     state.matchIntroAt = 0;
-    playGameSound('drum-roll', -4);
-    state.teamDrawAnim.drumPlayed = true;
+    if (!isOfflinePick) {
+      playGameSound('drum-roll', -4);
+      state.teamDrawAnim.drumPlayed = true;
+    }
   }
 
   function finishTeamDrawAnim() {
@@ -4716,7 +5140,43 @@
     }
   }
 
+  function leaveSpectateNow() {
+    if (!state.spectating) return;
+    const hadCup = Boolean(state.activeAutoCup);
+    sendWs({ type: 'leave_spectate' });
+    state.spectating = null;
+    state.spectatorCount = 0;
+    state.roomCode = '';
+    resetMatchRuntimeCounters();
+    openLobby(hadCup ? 'torneo' : 'sala');
+    goToLayout('titolo');
+    setStatusMsg('saliste del modo espectador', false, 2000);
+  }
+
+  function cycleSpectateAutoMatch() {
+    const cup = state.activeAutoCup;
+    if (!cup || !Array.isArray(cup.bracket)) return;
+    const liveMatches = cup.bracket.filter((m) => m.status === 'playing' && m.roomCode);
+    if (!liveMatches.length) {
+      leaveSpectateNow();
+      return;
+    }
+    const curCode = state.spectating && state.spectating.code;
+    const idx = liveMatches.findIndex((m) => m.roomCode === curCode);
+    const next = liveMatches[(idx + 1) % liveMatches.length];
+    if (next && next.roomCode !== curCode) {
+      sendWs({ type: 'spectate_room', code: next.roomCode, autoTid: cup.tid, autoMatchId: next.id });
+    } else {
+      showInGameToast(`👁 Único partido activo (${liveMatches.length})`, 1600);
+    }
+  }
+
   function leaveOrCloseCurrentRoom(resetToCpu) {
+    if (state.spectating) {
+      sendWs({ type: 'leave_spectate' });
+      state.spectating = null;
+      state.spectatorCount = 0;
+    }
     const code = state.roomCode;
     const wasHost = state.role === 'host';
     if (code) {
@@ -4830,9 +5290,13 @@
       const ti = TOURNAMENT_PRESETS.findIndex((t) => t.id === cfg.tn);
       if (ti !== -1) state.tournamentIdx = ti;
     }
+    enforceTournamentRoundsCap();
     if (cfg.rg) {
       const rgi = REGION_PRESETS.findIndex((r) => r.id === cfg.rg);
       if (rgi !== -1) state.regionIdx = rgi;
+    }
+    if (cfg.privMode === 'approval' || cfg.privMode === 'auto') {
+      state.privMode = cfg.privMode;
     }
   }
 
@@ -4846,6 +5310,12 @@
         state.mySlot = 0;
         state.roomCode = msg.code;
         state.lanUrl = msg.lanUrl || '';
+        if (typeof msg.isPublic === 'boolean') state.isPublicRoom = msg.isPublic;
+        if (msg.privMode) state.privMode = msg.privMode;
+        state.pendingJoinRequests = [];
+        state.joinPendingRoom = null;
+        state.spectating = null;
+        state.spectatorCount = 0;
         state.peerConnected = false;
         state.autoStartAt = 0;
         state.lastSentVarsJson = '';
@@ -4863,6 +5333,9 @@
         state.myTeam = typeof msg.myTeam === 'number' ? msg.myTeam : 1;
         state.mySlot = typeof msg.mySlot === 'number' ? msg.mySlot : 0;
         state.roomCode = msg.code;
+        state.joinPendingRoom = null;
+        state.spectating = null;
+        state.spectatorCount = Number(msg.spectatorCount) || 0;
         state.peerConnected = true;
         if (msg.cfg) applyCfgObject(msg.cfg);
         if (Array.isArray(msg.players)) {
@@ -4875,6 +5348,144 @@
         setStatusMsg(`Conectado a sala ${msg.code} (${state.roomPlayers.length}/${maxOnJoin}).`);
         refreshLobbyUI();
         sendMyLook();
+        break;
+
+      case 'join_pending':
+        state.joinPendingRoom = { code: msg.code, hostName: msg.hostName || 'Anfitrión' };
+        setStatusMsg(`solicitud enviada a ${msg.hostName || msg.code}...`, false, 3500);
+        break;
+
+      case 'join_request':
+        state.pendingJoinRequests = Array.isArray(msg.pending) ? msg.pending : [{ id: msg.peerId, name: msg.name, look: msg.look }];
+        showInGameToast(`🔔 Solicitud de entrada: ${msg.name}`, 2500);
+        playGameSound('click', -4);
+        break;
+
+      case 'join_pending_list':
+        state.pendingJoinRequests = Array.isArray(msg.pending) ? msg.pending : [];
+        break;
+
+      case 'join_rejected':
+        state.joinPendingRoom = null;
+        setStatusMsg(msg.message || 'El anfitrión rechazó la entrada.', true, 3000);
+        break;
+
+      case 'spectate_joined':
+        state.mode = 'online';
+        state.role = 'guest';
+        state.roomCode = msg.code || '';
+        state.spectating = {
+          code: msg.code,
+          hostName: msg.hostName || 'Anfitrión',
+          autoTid: msg.autoTid || null,
+          autoMatchId: msg.autoMatchId || null
+        };
+        state.spectatorCount = Number(msg.spectatorCount) || 1;
+        state.peerConnected = true;
+        if (msg.cfg) applyCfgObject(msg.cfg);
+        if (Array.isArray(msg.players)) {
+          state.roomPlayers = msg.players;
+          rebuildHumanSlots(msg.players);
+        }
+        state.snapBuffer.length = 0;
+        if (msg.inMatch) {
+          resetMatchRuntimeCounters();
+          state.startingMatchUntil = performance.now() + 1500;
+          closeLobby();
+          goToLayout('partita');
+          showInGameToast(`👁 MODO ESPECTADOR · SOLO LECTURA`, 2400);
+        } else {
+          setStatusMsg(`Espectando sala ${msg.code} (esperando inicio)...`, false, 2500);
+        }
+        break;
+
+      case 'spectator_count':
+        state.spectatorCount = Math.max(0, Number(msg.count) || 0);
+        break;
+
+      case 'spectate_ended':
+      case 'left_spectate':
+        state.spectating = null;
+        state.spectatorCount = 0;
+        state.roomCode = '';
+        resetMatchRuntimeCounters();
+        if (msg.reason) showInGameToast(`👁 ${msg.reason}`, 2400);
+        openLobby(state.activeAutoCup ? 'torneo' : 'sala');
+        goToLayout('titolo');
+        break;
+
+      case 'auto_tournaments_list':
+        if (Array.isArray(msg.autoTournaments)) state.autoTournaments = msg.autoTournaments;
+        break;
+
+      case 'auto_tour_state':
+        if (msg.cup) {
+          state.activeAutoCup = msg.cup;
+          state.hubTab = 'torneo';
+          if (msg.cup.status === 'champion' && msg.cup.champion) {
+            triggerCelebration(msg.cup.champion, `¡CAMPEÓN ${msg.cup.title || 'COPA'}!`, '');
+          }
+          // If spectator is watching an auto-cup match that already finished, auto-rotate or return to bracket
+          if (state.spectating && state.spectating.autoTid === msg.cup.tid && state.spectating.autoMatchId) {
+            const watched = (msg.cup.bracket || []).find((m) => m.id === state.spectating.autoMatchId);
+            if (watched && watched.status === 'done') {
+              const nextLive = (msg.cup.bracket || []).find((m) => m.status === 'playing' && m.roomCode);
+              if (nextLive) {
+                sendWs({ type: 'spectate_room', code: nextLive.roomCode, autoTid: msg.cup.tid, autoMatchId: nextLive.id });
+              } else {
+                sendWs({ type: 'leave_spectate' });
+                state.spectating = null;
+                state.spectatorCount = 0;
+                openLobby('torneo');
+                goToLayout('titolo');
+              }
+            }
+          }
+        }
+        break;
+
+      case 'auto_match_start':
+        state.mode = 'online';
+        state.role = msg.role || 'host';
+        state.roomCode = msg.code || '';
+        state.activeAutoMatchId = msg.matchId || null;
+        state.myPeerId = msg.role === 'host' ? 'host' : 'g_cup';
+        state.myTeam = typeof msg.myTeam === 'number' ? msg.myTeam : 0;
+        state.mySlot = typeof msg.mySlot === 'number' ? msg.mySlot : 0;
+        state.spectating = null;
+        state.spectatorCount = 0;
+        state.peerConnected = Array.isArray(msg.players) && msg.players.length > 1;
+        if (msg.cfg) applyCfgObject(msg.cfg);
+        if (Array.isArray(msg.players)) {
+          state.roomPlayers = msg.players;
+          rebuildHumanSlots(msg.players);
+        }
+        state._endingRoom = false;
+        state.currentRound = 1;
+        state.round0 = 0;
+        state.round1 = 0;
+        resetMatchRuntimeCounters();
+        state.startingMatchUntil = performance.now() + 1500;
+        state.snapBuffer.length = 0;
+        sendMyLook();
+        closeLobby();
+        goToLayout('partita');
+        triggerMatchIntroBanner();
+        showInGameToast(`🏆 ${msg.phaseTitle || 'TORNEO'} · VS ${msg.oppName || 'RIVAL'}`, 2600);
+        break;
+
+      case 'auto_match_finished':
+        state.activeAutoMatchId = null;
+        state.roomCode = '';
+        state.spectating = null;
+        state.spectatorCount = 0;
+        state._endingRoom = false;
+        resetMatchRuntimeCounters();
+        openLobby('torneo');
+        goToLayout('titolo');
+        if (msg.winnerName) {
+          showInGameToast(`🏁 Partido terminado · Ganó ${msg.winnerName}`, 2600);
+        }
         break;
 
       case 'slot_assigned':
@@ -4948,6 +5559,7 @@
 
       case 'rooms_list':
         state.publicRooms = Array.isArray(msg.rooms) ? msg.rooms : [];
+        if (Array.isArray(msg.autoTournaments)) state.autoTournaments = msg.autoTournaments;
         refreshLobbyUI();
         break;
 
@@ -5066,6 +5678,25 @@
         }
         break;
 
+      case 'return_to_lobby':
+        if (state.mode === 'online' && state.roomCode) {
+          if (msg.cfg) applyCfgObject(msg.cfg);
+          if (Array.isArray(msg.players)) {
+            state.roomPlayers = msg.players;
+            rebuildHumanSlots(msg.players);
+          }
+          state._endingRoom = false;
+          state.celebration = null;
+          state.autoStartAt = 0;
+          state.spectating = null;
+          state.spectatorCount = 0;
+          resetMatchRuntimeCounters();
+          openLobby('sala');
+          goToLayout('titolo');
+          setStatusMsg('partido finalizado · sala lista para revancha', false, 2000);
+        }
+        break;
+
       case 'match_over':
         if (state.mode === 'online' && state.role === 'guest' && !state._endingRoom) {
           state._endingRoom = true;
@@ -5075,9 +5706,13 @@
           showInGameToast(`🏆 ¡CAMPEÓN: ${msg.champ || 'GANADOR'}! (${state.round0} - ${state.round1})`, 4200);
           setTimeout(() => {
             state._endingRoom = false;
-            if (state.mode === 'online') {
-              leaveOrCloseCurrentRoom(true);
+            if (state.mode === 'online' && state.roomCode) {
+              state.celebration = null;
+              state.autoStartAt = 0;
+              resetMatchRuntimeCounters();
+              openLobby('sala');
               goToLayout('titolo');
+              setStatusMsg('partido finalizado · esperando revancha o cambios', false, 2000);
             }
           }, 4200);
         }
@@ -5830,12 +6465,15 @@
               goToLayout('win');
               return;
             }
+            if (state.currentRound <= 1 && !state._suddenDeathRound) state.roundScores = [];
+            state.roundScores.push({ r: state.currentRound, s0: s0Fin, s1: s1Fin });
             const nextR0 = state.round0 + (s0Fin > s1Fin ? 1 : 0);
             const nextR1 = state.round1 + (s1Fin > s0Fin ? 1 : 0);
-            const neededR = Math.floor(state.roundsTarget / 2) + 1;
-            const moreRounds = state.roundsTarget > 1 && (
-              (state.currentRound < state.roundsTarget && (state.roundsTarget === 2 || (nextR0 < neededR && nextR1 < neededR))) ||
-              (state.currentRound >= state.roundsTarget && nextR0 === nextR1)
+            const effTarget = (state.tournament && state.tournament.active) ? Math.min(2, state.roundsTarget) : state.roundsTarget;
+            const neededR = Math.floor(effTarget / 2) + 1;
+            const moreRounds = effTarget > 1 && (
+              (state.currentRound < effTarget && (effTarget === 2 || (nextR0 < neededR && nextR1 < neededR))) ||
+              (state.currentRound >= effTarget && nextR0 === nextR1)
             );
             if (moreRounds) {
               state.round0 = nextR0;
@@ -5875,7 +6513,7 @@
               state.round1 = nextR1;
               state._suddenDeathRound = false;
               state._matchEndedPendingWin = false;
-              advanceTournamentAfterMatch(s0Fin, s1Fin);
+              advanceTournamentAfterMatch(s0Fin, s1Fin, state.roundScores);
               if (!state.tournament.isOffline) {
                 const tPayload = sanitizeTournamentForNet(state.tournament);
                 sendWs({ type: 'tournament_state', tournament: tPayload });
@@ -6162,6 +6800,25 @@
                 3000
               );
             }
+          } else if (state.activeAutoCup && state.activeAutoMatchId && state.mode === 'online') {
+            const final0 = state.roundsTarget > 1 ? state.round0 : s0;
+            const final1 = state.roundsTarget > 1 ? state.round1 : s1;
+            const champ = final0 >= final1 ? n1 : n2;
+            triggerCelebration(champ, '¡PARTIDO DE COPA COMPLETO!', `${final0} - ${final1}`);
+            showInGameToast(`🏁 ¡GANADOR: ${champ}! (${final0} - ${final1})`, 2600);
+            if (!state._endingRoom) {
+              state._endingRoom = true;
+              const rsSnap = state.roundScores.slice();
+              const tidSnap = state.activeAutoCup.tid;
+              const midSnap = state.activeAutoMatchId;
+              state._onlineEndTimer = setTimeout(() => {
+                state._onlineEndTimer = null;
+                state._endingRoom = false;
+                if (state.role === 'host') {
+                  sendWs({ type: 'auto_match_done', tid: tidSnap, matchId: midSnap, s0: final0, s1: final1, rs: rsSnap });
+                }
+              }, 2400);
+            }
           } else {
             const champ = state.round0 > state.round1 ? n1 : (state.round1 > state.round0 ? n2 : (s0 >= s1 ? n1 : n2));
             const finalScoreTxt = state.roundsTarget > 1 ? `${state.round0} - ${state.round1}` : `${s0} - ${s1}`;
@@ -6173,10 +6830,18 @@
               state._onlineEndTimer = setTimeout(() => {
                 state._onlineEndTimer = null;
                 state._endingRoom = false;
-                if (state.mode === 'online') {
-                  sendWs({ type: 'end_match' });
-                  leaveOrCloseCurrentRoom(true);
+                if (state.mode === 'online' && state.roomCode) {
+                  state.celebration = null;
+                  state.autoStartAt = 0;
+                  resetMatchRuntimeCounters();
+                  if (state.netKind === 'p2p') {
+                    sendWs({ type: 'return_to_lobby', cfg: getCurrentRulesCfg(), players: state.roomPlayers });
+                  } else {
+                    sendWs({ type: 'return_to_lobby' });
+                  }
+                  openLobby('sala');
                   goToLayout('titolo');
+                  setStatusMsg('partido terminado · cambia reglas o vuelve a jugar', false, 2000);
                 }
               }, 4200);
             } else if (state.roundsTarget > 1) {
@@ -7105,8 +7770,9 @@
           const colA = pr.winner ? (pr.winner === pr.a ? '#86efac' : '#f87171') : (isMine ? '#fde047' : '#ffffff');
           const colB = pr.winner ? (pr.winner === pr.b ? '#86efac' : '#f87171') : (isMine ? '#fde047' : '#ffffff');
           drawGamePixelText(pr.a.slice(0, 8), 55, ry + 8, 0.39, 'left', colA);
-          const scoreStr = pr.sa !== null ? `${pr.sa}-${pr.sb}` : 'vs';
-          drawGamePixelText(scoreStr, 178, ry + 8, 0.42, 'center', '#facc15');
+          const rsTxt = (pr.rs && pr.rs.length > 1) ? pr.rs.map((rItem) => `${rItem.s0}-${rItem.s1}`).join('/') : '';
+          const scoreStr = pr.sa !== null ? (rsTxt ? `${pr.sa}-${pr.sb} (${rsTxt})` : `${pr.sa}-${pr.sb}`) : 'vs';
+          drawGamePixelText(scoreStr, 178, ry + (rsTxt ? 9 : 8), rsTxt ? 0.32 : 0.42, 'center', '#facc15');
           drawGamePixelText(pr.b.slice(0, 8), 300, ry + 8, 0.39, 'right', colB);
         }
       }
@@ -7169,10 +7835,18 @@
       octx.strokeRect(364, 118, 308, 152);
 
       if (t.status === 'champion') {
-        drawGamePixelText('¡campeon del torneo!', 518, 134, 0.62, 'center', '#facc15');
-        drawTeamFlag(t.champion, 486, 160, 64, 40, resolveFlagIdxForName(t.champion, t), t);
-        drawGamePixelText(t.champion, 518, 210, 0.80, 'center', '#ffffff');
-        drawGamePixelText(t.isOffline ? 'campeon absoluto' : 'victoria online completa', 518, 242, 0.44, 'center', '#86efac');
+        // Adapt trophy + flag + round score history generously to fill the tournament showcase frame!
+        if (previewImgs.smallCup && previewImgs.smallCup.complete && previewImgs.smallCup.naturalWidth) {
+          octx.drawImage(previewImgs.smallCup, 378, 128, 44, 58);
+          octx.drawImage(previewImgs.smallCup, 614, 128, 44, 58);
+        }
+        drawGamePixelText('¡campeon del torneo!', 518, 126, 0.56, 'center', '#facc15');
+        drawTeamFlag(t.champion, 480, 152, 76, 46, resolveFlagIdxForName(t.champion, t), t);
+        drawGamePixelText(t.champion, 518, 206, 0.78, 'center', '#ffffff');
+        const finRs = (t.championRounds && t.championRounds.length)
+          ? t.championRounds.map((x) => `R${x.r}: ${x.s0}-${x.s1}`).join(' · ')
+          : (t.isOffline ? 'campeon absoluto' : 'victoria online completa');
+        drawGamePixelText(finRs, 518, 240, 0.40, 'center', '#86efac');
       } else if (t.status === 'eliminated') {
         drawGamePixelText('eliminado del torneo', 518, 134, 0.58, 'center', '#f87171');
         drawGamePixelText(`fase: ${t.shortTitle}`, 518, 174, 0.48, 'center', '#ffffff');
@@ -7494,8 +8168,9 @@
           if (state.creatingRoomConfig) {
             // Unfolded Match Creation Options inside SALAS!
             const multiLbl = state.teamControl === 'closest' ? 'cercano' : state.teamControl;
+            const privLbl = state.isPublicRoom ? 'sala: publica' : (state.privMode === 'approval' ? 'priv: aprobar' : 'priv: codigo');
             drawGamePixelText('opciones de tu sala', 28, 86, 0.50, 'left', '#86efac');
-            drawGamePixelBtn(state.isPublicRoom ? 'sala: publica' : 'sala: privada', 26, 104, 148, 32, '#facc15');
+            drawGamePixelBtn(privLbl, 26, 104, 148, 32, state.isPublicRoom ? '#facc15' : (state.privMode === 'approval' ? '#f87171' : '#38bdf8'));
             drawGamePixelBtn(`equipos: ${state.p1Count}v${state.p2Count}`, 182, 104, 148, 32, '#22c55e');
             drawGamePixelBtn(PITCH_PRESETS[state.pitchIdx].label, 26, 144, 148, 32, '#38bdf8');
             drawGamePixelBtn(state.propScale ? 'escala: prop' : 'escala: ancho', 182, 144, 148, 32, state.propScale ? '#facc15' : null);
@@ -7516,11 +8191,12 @@
             drawGamePixelBtn('crear sala', 28, 112, 302, 42, '#22c55e', 'rgba(20, 83, 45, 0.86)');
             drawGamePixelBtn(
               `codigo: ${state.joinCodeInput || (codeEditing ? '' : '____')}${codeCursor}`,
-              28, 170, 186, 34,
+              28, 170, 170, 34,
               codeEditing ? '#facc15' : '#94a3b8',
               codeEditing ? 'rgba(113, 63, 18, 0.78)' : null
             );
-            drawGamePixelBtn('unirse', 222, 170, 108, 34, '#3b82f6', 'rgba(30, 58, 138, 0.84)');
+            drawGamePixelBtn('unirse', 202, 170, 76, 34, '#3b82f6', 'rgba(30, 58, 138, 0.84)');
+            drawGamePixelBtn('ver', 282, 170, 48, 34, '#a78bfa', 'rgba(76, 29, 149, 0.78)');
             drawGamePixelBtn(`mi camara: ${state.camMode}`, 28, 218, 302, 32, '#38bdf8');
 
             if (state.netKind === 'ws') {
@@ -7539,7 +8215,11 @@
                 wsIpEditing ? 'rgba(113, 63, 18, 0.78)' : null
               );
             }
-            drawGamePixelText('toca crear sala para elegir cancha y rondas', 179, 316, 0.42, 'center', '#cbd5e1');
+            if (state.joinPendingRoom) {
+              drawGamePixelBtn(`esperando a ${state.joinPendingRoom.hostName.slice(0, 8)}... cancelar`, 26, 306, 304, 38, '#facc15', 'rgba(113, 63, 18, 0.85)');
+            } else {
+              drawGamePixelText('toca crear sala para elegir cancha y rondas', 179, 316, 0.42, 'center', '#cbd5e1');
+            }
           }
 
           drawGamePixelText('salas publicas', 360, 89, 0.54, 'left', '#93c5fd');
@@ -7688,63 +8368,153 @@
             drawGamePixelBtn('esperando al anfitrion', 364, 218, 306, 46, '#38bdf8', 'rgba(15, 23, 42, 0.65)');
           }
           drawGamePixelBtn(state.role === 'host' ? 'borrar sala' : 'salir de sala', 364, 274, 306, 34, '#ef4444', 'rgba(127, 29, 29, 0.72)');
+          if (state.role === 'host' && state.pendingJoinRequests && state.pendingJoinRequests.length > 0) {
+            const pReq = state.pendingJoinRequests[0];
+            octx.fillStyle = 'rgba(113, 63, 18, 0.88)';
+            octx.fillRect(364, 314, 186, 32);
+            octx.strokeStyle = '#facc15';
+            octx.strokeRect(364, 314, 186, 32);
+            drawGamePixelText(`pide: ${String(pReq.name || '').slice(0, 10)}`, 457, 323, 0.42, 'center', '#fde047');
+            drawGamePixelBtn('ok', 554, 314, 56, 32, '#22c55e', 'rgba(20, 83, 45, 0.88)');
+            drawGamePixelBtn('no', 614, 314, 56, 32, '#f87171', 'rgba(127, 29, 29, 0.88)');
+          } else if (!state.isPublicRoom && state.privMode === 'approval' && state.role === 'host') {
+            drawGamePixelText('privada con aprobacion del anfitrion', 517, 322, 0.36, 'center', '#fde047');
+          }
         }
       }
 
-      // ================== TAB 2: TORNEO ==================
+      // ================== TAB 2: TORNEO (AUTO-CUPS + 6S VOTE + SPECTATE + FRIEND CUPS) ==================
       else if (state.hubTab === 'torneo') {
         const reg = getRegionPreset();
         const tPreset = getTournamentPreset();
         const guestLocked = Boolean(state.roomCode && state.role === 'guest');
-        octx.fillStyle = 'rgba(6, 18, 14, 0.72)';
-        octx.fillRect(16, 80, 668, 274);
-        octx.strokeStyle = reg.color || '#facc15';
-        octx.strokeRect(16, 80, 668, 274);
+        const cup = state.activeAutoCup;
 
-        // Left showcase box (World Cup 3D trophy + Live Random Team Flag Roulette Box!)
-        octx.fillStyle = 'rgba(10, 20, 32, 0.86)';
-        octx.fillRect(26, 90, 252, 254);
-        octx.strokeStyle = reg.color || '#facc15';
-        octx.strokeRect(26, 90, 252, 254);
+        if (cup) {
+          octx.fillStyle = 'rgba(6, 18, 14, 0.78)';
+          octx.fillRect(16, 80, 324, 274);
+          octx.strokeStyle = '#facc15';
+          octx.strokeRect(16, 80, 324, 274);
 
-        drawRetro3DTrophy(152, 164, 1.15, reg.color, now);
-        // Subtle animated gold sparkles
-        for (let s = 0; s < 5; s++) {
-          const ang = (now / 850) + s * 1.25;
-          const sx = 152 + Math.cos(ang) * 44;
-          const sy = 152 + Math.sin(ang) * 24;
-          octx.fillStyle = (Math.sin(now / 160 + s) > 0) ? '#fef08a' : '#facc15';
-          octx.fillRect(sx - 2, sy - 2, 4, 4);
+          octx.fillStyle = 'rgba(6, 18, 14, 0.78)';
+          octx.fillRect(348, 80, 336, 274);
+          octx.strokeStyle = '#38bdf8';
+          octx.strokeRect(348, 80, 336, 274);
+
+          if (cup.status === 'lobby' || cup.status === 'voting') {
+            const pList = cup.players || [];
+            drawGamePixelText(`inscritos (${pList.length}/${cup.targetSize}) · ${cup.phaseTitle}`, 26, 88, 0.42, 'left', '#86efac');
+            for (let pi = 0; pi < Math.min(7, pList.length); pi++) {
+              const p = pList[pi];
+              const py = 114 + pi * 32;
+              octx.fillStyle = 'rgba(15, 23, 42, 0.74)';
+              octx.fillRect(24, py, 308, 26);
+              octx.strokeStyle = p.isOwner ? '#facc15' : 'rgba(56,189,248,0.45)';
+              octx.strokeRect(24, py, 308, 26);
+              drawTeamFlag(p.flag, 29, py + 4, 26, 17, resolveFlagIdxForName(p.flag), null);
+              drawGamePixelText(`${p.name.slice(0, 12)} (${p.flag.slice(0, 6)})`, 62, py + 7, 0.42, 'left', '#ffffff');
+              if (p.vote) drawGamePixelText(p.vote, 324, py + 7, 0.38, 'right', '#fde047');
+            }
+          } else {
+            drawGamePixelText(`partidos · ${cup.phaseTitle}`, 26, 88, 0.46, 'left', '#facc15');
+            const pairs = (cup.bracket || []).slice(0, 6);
+            for (let mi = 0; mi < pairs.length; mi++) {
+              const m = pairs[mi];
+              const my = 112 + mi * 38;
+              const isPlaying = m.status === 'playing';
+              octx.fillStyle = isPlaying ? 'rgba(20, 83, 45, 0.52)' : 'rgba(15, 23, 42, 0.68)';
+              octx.fillRect(24, my, 308, 32);
+              octx.strokeStyle = isPlaying ? '#22c55e' : 'rgba(148,163,184,0.35)';
+              octx.strokeRect(24, my, 308, 32);
+              drawTeamFlag(m.aFlag, 28, my + 7, 22, 16, resolveFlagIdxForName(m.aFlag), null);
+              drawGamePixelText(`${String(m.aName).slice(0, 7)} vs ${String(m.bName).slice(0, 7)}`, 54, my + 10, 0.38, 'left', '#ffffff');
+              if (m.status === 'done') {
+                drawGamePixelText(`${m.sa}-${m.sb}`, 322, my + 10, 0.44, 'right', '#86efac');
+              } else if (isPlaying && m.roomCode) {
+                drawGamePixelBtn('ver', 266, my + 3, 60, 26, '#38bdf8', 'rgba(12, 74, 110, 0.85)');
+              }
+            }
+          }
+
+          // Right panel of Active Auto Cup
+          drawGamePixelText(cup.title.slice(0, 26), 516, 88, 0.48, 'center', '#facc15');
+          drawGamePixelText(`codigo: ${cup.code} · max ${cup.rounds}r`, 516, 110, 0.38, 'center', '#cbd5e1');
+
+          if (cup.status === 'voting') {
+            const remVote = cup.voteEndsAt ? Math.max(0, Math.ceil((cup.voteEndsAt - Date.now()) / 1000)) : (cup.voteSecsLeft || 0);
+            drawGamePixelText(`votacion abierta: ${remVote}s`, 516, 126, 0.48, 'center', '#fde047');
+            const voteMeta = [
+              { id: 't90', lbl: '90 seg' }, { id: 't25', lbl: '25 seg' }, { id: 't120', lbl: '120s' },
+              { id: 'gg', lbl: '1 gol' }, { id: 'g3', lbl: '3 gol' }, { id: 'g5', lbl: '5 gol' }
+            ];
+            for (let vi = 0; vi < voteMeta.length; vi++) {
+              const col = vi % 3, row = Math.floor(vi / 3);
+              const bx = 362 + col * 104, by = 148 + row * 54;
+              const cnt = (cup.voteCounts && cup.voteCounts[voteMeta[vi].id]) || 0;
+              drawGamePixelBtn(`${voteMeta[vi].lbl} (${cnt})`, bx, by, 98, 44, cnt > 0 ? '#22c55e' : '#38bdf8', cnt > 0 ? 'rgba(20, 83, 45, 0.72)' : null);
+            }
+          } else if (cup.status === 'lobby') {
+            const lSecs = cup.lobbySecsLeft || 0;
+            drawGamePixelText(lSecs > 0 ? `inicio votacion: ${lSecs}s` : 'esperando jugadores...', 516, 152, 0.46, 'center', '#86efac');
+            drawGamePixelText(`formato dinamico: ${cup.phaseTitle}`, 516, 178, 0.40, 'center', '#93c5fd');
+            drawGamePixelBtn('empezar votacion (6s)', 364, 216, 306, 46, '#22c55e', 'rgba(20, 83, 45, 0.88)');
+          } else if (cup.status === 'playing') {
+            const liveCnt = (cup.bracket || []).filter((m) => m.status === 'playing').length;
+            drawGamePixelText(`esperando jugadores (${liveCnt} en vivo)`, 516, 154, 0.42, 'center', '#93c5fd');
+            drawGamePixelText('toca ver en cualquier partido activo', 516, 180, 0.36, 'center', '#cbd5e1');
+            drawGamePixelBtn('espectear partido en vivo', 364, 216, 306, 46, '#38bdf8', 'rgba(12, 74, 110, 0.86)');
+          } else if (cup.status === 'between') {
+            drawGamePixelText('avanzando a siguiente fase...', 516, 168, 0.46, 'center', '#fde047');
+          } else if (cup.status === 'champion') {
+            drawRetro3DTrophy(516, 156, 0.85, '#facc15', now);
+            drawGamePixelText(`¡campeon: ${cup.champion}!`, 516, 224, 0.54, 'center', '#fde047');
+          }
+          drawGamePixelBtn('salir del torneo', 364, 282, 306, 42, '#ef4444', 'rgba(127, 29, 29, 0.72)');
+        } else {
+          octx.fillStyle = 'rgba(6, 18, 14, 0.74)';
+          octx.fillRect(16, 80, 324, 274);
+          octx.strokeStyle = reg.color || '#facc15';
+          octx.strokeRect(16, 80, 324, 274);
+
+          octx.fillStyle = 'rgba(6, 18, 14, 0.74)';
+          octx.fillRect(348, 80, 336, 274);
+          octx.strokeStyle = '#22c55e';
+          octx.strokeRect(348, 80, 336, 274);
+
+          // Left: Game Auto-Tournaments & Live Cups Directory + Invite Code Entry
+          drawGamePixelText('torneos del juego y publicos', 24, 88, 0.44, 'left', '#facc15');
+          drawGamePixelBtn('act.', 280, 84, 52, 22, '#38bdf8', 'rgba(12, 74, 110, 0.72)');
+          const cupsList = (state.autoTournaments || []).slice(0, 4);
+          if (!cupsList.length) {
+            drawGamePixelText('conectando torneos en vivo...', 178, 196, 0.44, 'center', '#cbd5e1');
+          } else {
+            for (let ci = 0; ci < cupsList.length; ci++) {
+              const item = cupsList[ci];
+              const cy = 114 + ci * 46;
+              octx.fillStyle = 'rgba(10, 26, 22, 0.88)';
+              octx.fillRect(24, cy, 240, 40);
+              octx.strokeStyle = item.isGameHosted ? '#facc15' : '#38bdf8';
+              octx.strokeRect(24, cy, 240, 40);
+              drawGamePixelText(`${item.title.slice(0, 18)} (${item.playersCount}/${item.targetSize})`, 30, cy + 7, 0.37, 'left', '#fde047');
+              drawGamePixelText(`${item.phasePreview} · ${item.status}`, 30, cy + 23, 0.34, 'left', '#cbd5e1');
+              drawGamePixelBtn(item.status === 'lobby' ? 'unirse' : 'lleno', 268, cy, 64, 40, item.status === 'lobby' ? '#22c55e' : '#94a3b8', item.status === 'lobby' ? 'rgba(20, 83, 45, 0.8)' : null);
+            }
+          }
+          const codeEd = state.editingField === 'code';
+          drawGamePixelBtn(`codigo: ${state.joinCodeInput || (codeEd ? '' : '____')}${codeEd && blink ? '_' : ''}`, 24, 310, 186, 32, codeEd ? '#facc15' : '#94a3b8');
+          drawGamePixelBtn('entrar', 216, 310, 116, 32, '#3b82f6', 'rgba(30, 58, 138, 0.85)');
+
+          // Right: Create Friend Cup (4/6/8/16/32 Public/Private) + Classic Room Cup
+          drawGamePixelText(guestLocked ? 'torneo online (anfitrion)' : 'crear torneo o copa regional', 358, 88, 0.44, 'left', '#86efac');
+          drawGamePixelBtn(reg.label, 358, 112, 152, 34, reg.color || '#facc15');
+          drawGamePixelBtn(`copa: ${state.friendCupSize} jug`, 518, 112, 154, 34, '#facc15');
+          drawGamePixelBtn(`rondas: ${state.roundsTarget === 2 ? 2 : 1}r max`, 358, 152, 152, 34, '#38bdf8');
+          drawGamePixelBtn(state.friendCupPublic ? 'torneo: publico' : 'torneo: privado', 518, 152, 154, 34, state.friendCupPublic ? '#22c55e' : '#f87171');
+          drawGamePixelBtn(tPreset.label, 358, 192, 152, 34, tPreset.id !== 'off' ? '#facc15' : null);
+          drawGamePixelBtn(getMatchEndPreset().label, 518, 192, 154, 34, '#fb923c');
+          drawGamePixelBtn('crear torneo con amigos', 358, 236, 314, 42, '#22c55e', 'rgba(20, 83, 45, 0.88)');
+          drawGamePixelBtn(state.roomCode ? 'aplicar a sala' : 'copa clasica en sala', 358, 288, 314, 36, '#38bdf8', 'rgba(12, 74, 110, 0.72)');
         }
-        drawRegionalGlobeEmblem(56, 118, reg);
-        // Mini animated Random Selection Roulette Card (native selecao_block + selecao_flag + selecao_selector)
-        const spinNatIdx = Math.floor(now / 420) % reg.nations.length;
-        const spinNat = reg.nations[spinNatIdx];
-        if (previewImgs.selecaoBlock && previewImgs.selecaoBlock.complete && previewImgs.selecaoBlock.naturalWidth) {
-          octx.drawImage(previewImgs.selecaoBlock, 214, 96, 56, 52);
-        }
-        drawTeamFlag(spinNat, 224, 108, 36, 22, resolveFlagIdxForName(spinNat), null);
-        if (previewImgs.selecaoSel && previewImgs.selecaoSel.complete && previewImgs.selecaoSel.naturalWidth) {
-          octx.drawImage(previewImgs.selecaoSel, 216, 98, 52, 48);
-        }
-        drawGamePixelText('sorteo', 242, 136, 0.30, 'center', '#fde047');
-
-        drawGamePixelText(reg.cup, 152, 224, 0.58, 'center', reg.color || '#facc15');
-        drawGamePixelText(reg.nations.slice(0, 3).join(' · '), 152, 250, 0.41, 'center', '#e2e8f0');
-        drawGamePixelText(reg.nations.slice(3, 6).join(' · '), 152, 268, 0.41, 'center', '#94a3b8');
-        drawGamePixelText(tPreset.id === 'off' ? 'elige un formato' : `copa ${tPreset.short} · random`, 152, 290, 0.44, 'center', '#86efac');
-        drawGamePixelText('grupos · 16v · 8vos · 4tos · semi · final', 152, 314, 0.34, 'center', '#facc15');
-
-        // Right controls
-        drawGamePixelText(guestLocked ? 'torneo online (anfitrion)' : 'copa mundial y regiones', 296, 92, 0.52, 'left', '#facc15');
-        drawGamePixelBtn(reg.label, 294, 118, 372, 38, reg.color || '#facc15');
-        drawGamePixelBtn(tPreset.label, 294, 170, 372, 38, tPreset.id !== 'off' ? '#facc15' : null);
-        drawGamePixelBtn(getMatchEndPreset().label, 294, 222, 372, 38, '#38bdf8');
-        drawGamePixelBtn(
-          state.roomCode ? 'aplicar e ir a sala' : 'crear torneo online',
-          294, 280, 372, 44,
-          '#22c55e', 'rgba(20, 83, 45, 0.86)'
-        );
       }
 
       // ================== TAB 4: PERFIL ==================
@@ -7859,8 +8629,15 @@
         );
       }
 
-      if (state.statusMsg) {
-        drawGamePixelBtn(state.statusMsg, 16, 362, 668, 26, 'rgba(255,255,255,0.22)', 'rgba(6, 18, 14, 0.72)', '#fde047');
+      if (state.statusMsg && state.statusUntil > 0 && now < state.statusUntil) {
+        const remRatio = clamp((state.statusUntil - now) / 350, 0, 1);
+        octx.save();
+        octx.globalAlpha = remRatio;
+        drawGamePixelBtn(state.statusMsg, 16, 362, 668, 26, state.statusErr ? 'rgba(248,113,113,0.55)' : 'rgba(255,255,255,0.28)', 'rgba(6, 18, 14, 0.78)', state.statusErr ? '#fecaca' : '#fde047');
+        octx.restore();
+      } else if (state.statusMsg && state.statusUntil > 0 && now >= state.statusUntil) {
+        state.statusMsg = '';
+        state.statusUntil = 0;
       }
       renderAnimeGalleryModal(now);
       octx.restore();
@@ -7888,14 +8665,16 @@
     const lhTit = (rt && rt.N) ? rt.N : 400;
 
     if (rt.ja.name === 'titolo' && (rt.ja.scrollX || 350) > 700 && !state.lobbyOpen) {
-      const skin = getActiveSkin();
-      const anObj = getActiveAnime();
+      const edWho = state.editingPlayerIdx === 2 ? 2 : 1;
+      const edCfg = getEditTargetObj();
+      const skin = getActiveSkinFor(edWho);
+      const anObj = getActiveAnimeFor(edWho);
       const isAnime = anObj && anObj.id !== 'none';
-      const skinTone = SKIN_TONES[state.skinToneIdx] || SKIN_TONES[0];
-      const avatar = AVATAR_PRESETS[state.avatarIdx] || 'ninguno';
-      const jersey = JERSEY_PRESETS[state.jerseyIdx] || 'lisa';
-      const shorts = SHORTS_PRESETS[state.shortsIdx] || 'liso';
-      const hair = HAIR_PRESETS[state.hairIdx] || 'clasico';
+      const skinTone = SKIN_TONES[edCfg.skinToneIdx] || SKIN_TONES[0];
+      const avatar = AVATAR_PRESETS[edCfg.avatarIdx] || 'ninguno';
+      const jersey = JERSEY_PRESETS[edCfg.jerseyIdx] || 'lisa';
+      const shorts = SHORTS_PRESETS[edCfg.shortsIdx] || 'liso';
+      const hair = HAIR_PRESETS[edCfg.hairIdx] || 'clasico';
       const skinLbl = `SKIN: ${skin.label}`;
       const animeLbl = `ANIME: ${anObj.label}`;
       const toneLbl = `PIEL: ${skinTone.label}`;
@@ -7909,12 +8688,21 @@
       octx.save();
       octx.translate(lwTit / 2 - 350, lhTit / 2 - 200);
       octx.fillStyle = 'rgba(6, 24, 18, 0.88)';
-      octx.strokeStyle = isAnime ? (anObj.badge || '#facc15') : '#facc15';
+      octx.strokeStyle = edWho === 2 ? '#f87171' : (isAnime ? (anObj.badge || '#facc15') : '#facc15');
       octx.lineWidth = 2;
       octx.beginPath();
       octx.roundRect ? octx.roundRect(18, 8, 176, 66, 6) : octx.rect(18, 8, 176, 66);
       octx.fill();
       octx.stroke();
+
+      // Player J1/J2 corner indicator tag in preview box
+      octx.fillStyle = edWho === 2 ? '#dc2626' : '#2563eb';
+      octx.fillRect(22, 12, 26, 14);
+      octx.fillStyle = '#ffffff';
+      octx.font = '900 9px system-ui, sans-serif';
+      octx.textAlign = 'center';
+      octx.textBaseline = 'middle';
+      octx.fillText(edWho === 2 ? 'J2' : 'J1', 35, 19);
 
       const cx = 106;
       const sRgb = skin.t0s || [40, 100, 170];
@@ -7976,21 +8764,21 @@
       drawGameBtn(`NOMBRE: ${state.playerName}${settCursor}`, 18, 294, 176, 24, settNameEdit ? 'rgba(113, 63, 18, 0.92)' : null);
 
       if (skin.id === 'custom') {
-        drawGameBtn('EDITAR COLOR', 18, 321, 176, 24, rgbToHex(state.customColors.t0s));
+        drawGameBtn('EDITAR COLOR', 18, 321, 176, 24, rgbToHex(edWho === 2 ? (edCfg.customColor || state.customColors.t1s) : state.customColors.t0s));
       }
       drawGameBtn(`ESCALA: ${state.propScale ? 'PROP.' : 'ANCHO'}`, 18, 348, 176, 26, state.propScale ? 'rgba(113, 63, 18, 0.9)' : null);
 
-      // Right-column Settings: Visual Anime Gallery + Offline Tournament + Region + J2 Name
-      const tourP = getTournamentPreset();
-      const regP = getRegionPreset();
+      // Right-column Settings: Visual Anime Gallery + J1/J2 Skin Profile Switch + J2 Name (removed redundant Torneo/Copa buttons)
       drawGameBtn('VER SKINS ANIME (16)', 514, 44, 170, 34, 'rgba(88, 28, 135, 0.9)', '#e879f9');
-      drawGameBtn(tourP.id === 'off' ? 'TORNEO: OFF' : `TORNEO: ${tourP.short.toUpperCase()}`, 514, 88, 170, 34, tourP.id !== 'off' ? 'rgba(113, 63, 18, 0.92)' : null, tourP.id !== 'off' ? '#facc15' : null);
-      drawGameBtn(regP.cup, 514, 132, 170, 34, 'rgba(12, 74, 110, 0.88)', regP.color || '#38bdf8');
-      if (state.mode === 'local' || state.menuMode === 'torneo2p') {
-        const p2Edit = state.editingField === 'p2name';
-        const p2Cur = p2Edit && (((now / 420) | 0) % 2 === 0) ? '_' : '';
-        drawGameBtn(`NOMBRE J2: ${state.p2Name}${p2Cur}`, 514, 176, 170, 34, p2Edit ? 'rgba(113, 63, 18, 0.92)' : null, '#fde047');
-      }
+      drawGameBtn(
+        edWho === 2 ? 'SKIN: EDITANDO J2' : 'SKIN: EDITANDO J1',
+        514, 88, 170, 34,
+        edWho === 2 ? 'rgba(127, 29, 29, 0.88)' : 'rgba(30, 58, 138, 0.88)',
+        edWho === 2 ? '#f87171' : '#38bdf8'
+      );
+      const p2Edit = state.editingField === 'p2name';
+      const p2Cur = p2Edit && (((now / 420) | 0) % 2 === 0) ? '_' : '';
+      drawGameBtn(`NOMBRE J2: ${state.p2Name}${p2Cur}`, 514, 176, 170, 34, p2Edit ? 'rgba(113, 63, 18, 0.92)' : null, '#fde047');
       if (state.animeGalleryOpen) {
         renderAnimeGalleryModal(now);
       }
@@ -8137,16 +8925,25 @@
         const hr = HAIR_PRESETS[look.hr] || 'clasico';
         const bodyRgb = (isAnime && anObj.t0s) ? anObj.t0s : look.t0s;
 
+        const isCustomLook = isAnime || hr !== 'clasico' || js !== 'lisa' || sh !== 'liso' || Boolean(tone.rgb) || Boolean(look.t0s) || Boolean(look.t0p);
         const matchesSlot = (part) => {
           const info = getPartBodyInfo(part);
           return info.team === teamIdx && info.slot === slotIdx;
         };
 
-        for (let i = 0; i < t50.length; i++) {
-          if ((isAnime || hr !== 'clasico') && matchesSlot(t50[i])) {
-            t50[i].visible = false;
+        // Keep Box2D ragdoll physics active, hide raw mismatched C2 layers when rendering 1:1 custom/anime look
+        b.visible = !isCustomLook;
+        [legsL, legsR, armsL, armsR, heads, t50].forEach((arr) => {
+          for (let i = 0; i < arr.length; i++) {
+            if (!matchesSlot(arr[i])) continue;
+            if (arr === t50) {
+              arr[i].visible = !isCustomLook || (!isAnime && hr === 'clasico');
+              if (isCustomLook && !isAnime && hr === 'clasico') arr[i].visible = false;
+            } else {
+              arr[i].visible = !isCustomLook;
+            }
           }
-        }
+        });
 
         // Find head first to infer crisp left/right facing direction for anime & hair details
         let playerFacing = teamIdx === 1 ? -1 : 1;
@@ -8157,114 +8954,125 @@
           }
         }
 
-        // Dynamic velocity-reactive cloth physics (capes, cloaks, sashes, ribbons) behind player torso
+        // 1. Dynamic velocity-reactive cloth physics (capes, cloaks, sashes, ribbons) behind player torso
         drawPlayerClothPhysics(b, isAnime ? anObj.id : null, js, bodyRgb, now);
 
-        if (bodyRgb) {
-          [legsL, legsR, armsL, armsR].forEach((arr) => {
-            for (let i = 0; i < arr.length; i++) {
-              if (matchesSlot(arr[i])) applyNativeReplaceColor(arr[i], bodyRgb[0], bodyRgb[1], bodyRgb[2]);
+        // 2. Legs (t7/t8 hotspot 0.444, 0): 1:1 tinted game leg sprites + retro boots
+        const pantsRgb = look.t0p || [255, 255, 255];
+        [legsL, legsR].forEach((arr) => {
+          for (let i = 0; i < arr.length; i++) {
+            const leg = arr[i];
+            if (!matchesSlot(leg)) continue;
+            if (isCustomLook) {
+              drawTintedSpriteAnchor(previewImgs.leg, leg.x, leg.y, leg.q, 9, 15, 0.444, 0, pantsRgb, 1);
             }
-          });
+            octx.save();
+            octx.translate(leg.x, leg.y);
+            octx.rotate(leg.q || 0);
+            const bootCol = isAnime ? (anObj.id === 'saitama' ? '#dc2626' : (anObj.badge || '#0f172a')) : '#0f172a';
+            octx.fillStyle = bootCol;
+            octx.fillRect(-4, 10, 8, 5);
+            octx.fillStyle = '#f8fafc';
+            octx.fillRect(-4, 8, 8, 2);
+            octx.restore();
+          }
+        });
+
+        // 3. Torso (t4 hotspot 0.518, 0.515): 1:1 tinted pl_corpo sprite + jersey/shorts/anime coat
+        if (isCustomLook) {
+          const shirtCol = bodyRgb || (teamIdx === 1 ? [220, 38, 38] : [40, 100, 170]);
+          drawTintedSpriteAnchor(previewImgs.body, b.x, b.y, b.q, 27, 33, 0.518, 0.515, shirtCol, 1);
+          // Match pants band on bottom of torso to pCol cleanly
+          octx.save();
+          octx.translate(b.x, b.y);
+          octx.rotate(b.q || 0);
+          octx.fillStyle = `rgb(${pantsRgb[0]},${pantsRgb[1]},${pantsRgb[2]})`;
+          octx.fillRect(-11, 5, 22, 9);
+          octx.restore();
+        } else if (bodyRgb) {
           applyNativeReplaceColor(b, bodyRgb[0], bodyRgb[1], bodyRgb[2]);
-          if (!rt.gl) drawTintedSpriteRot(previewImgs.body, b.x, b.y, b.q, 27, 33, bodyRgb);
         }
 
         if (isAnime) {
-          drawAnimeBodyRetro(b.x, b.y, b.q, 22, 24, anObj.id);
-        } else {
-          drawCustomJersey(b.x, b.y, b.q, 22, 24, js, 'rgba(255,255,255,0.88)');
-          drawCustomShorts(b.x, b.y, b.q, 22, 24, sh, '#facc15');
+          drawAnimeBodyRetro(b.x, b.y, b.q, 25, 27, anObj.id);
+        } else if (isCustomLook) {
+          drawCustomJersey(b.x, b.y, b.q, 24, 24, js, 'rgba(255,255,255,0.9)');
+          drawCustomShorts(b.x, b.y, b.q, 24, 26, sh, '#facc15');
         }
 
-        // Detailed limb sleeves/gloves & boots synced 1:1 to C2 arm & leg physics rotations
+        // 4. Arms (t5/t6 hotspot 0.444, 0): 1:1 skin tone sprite + sleeve + cuffs synced to arm physics
+        const armSkinCol = tone.rgb || [244, 194, 150];
         [armsL, armsR].forEach((arr) => {
           for (let i = 0; i < arr.length; i++) {
             const arm = arr[i];
             if (!matchesSlot(arm)) continue;
+            if (isCustomLook) {
+              drawTintedSpriteAnchor(previewImgs.arm, arm.x, arm.y, arm.q, 9, 27, 0.444, 0, armSkinCol, 1);
+            }
             octx.save();
             octx.translate(arm.x, arm.y);
             octx.rotate(arm.q || 0);
             if (isAnime) {
               const sleeveCol = anObj.id === 'saitama' ? '#facc15' : (anObj.badge || '#1e293b');
               octx.fillStyle = sleeveCol;
-              octx.fillRect(-4, -2, 8, 9);
-              if (tone.rgb) {
-                octx.fillStyle = `rgba(${tone.rgb[0]},${tone.rgb[1]},${tone.rgb[2]},0.75)`;
-                octx.fillRect(-3.5, 7, 7, 10);
-              }
+              octx.fillRect(-4, 0, 9, 10);
               if (anObj.id === 'saitama' || anObj.id === 'goku' || anObj.id === 'vegeta' || anObj.id === 'deku') {
                 octx.fillStyle = anObj.id === 'saitama' ? '#dc2626' : (anObj.id === 'goku' ? '#1d4ed8' : '#f8fafc');
-                octx.fillRect(-4, 15, 8, 7);
+                octx.fillRect(-4, 18, 9, 8);
               }
-            } else {
-              if (bodyRgb) {
-                octx.fillStyle = `rgb(${bodyRgb[0]},${bodyRgb[1]},${bodyRgb[2]})`;
-                octx.fillRect(-4, -2, 8, 9);
-              }
-              if (tone.rgb) {
-                octx.fillStyle = `rgba(${tone.rgb[0]},${tone.rgb[1]},${tone.rgb[2]},0.7)`;
-                octx.fillRect(-3.5, 7, 7, 14);
-              }
+            } else if (isCustomLook) {
+              const sleeveCol = bodyRgb || (teamIdx === 1 ? [220, 38, 38] : [40, 100, 170]);
+              octx.fillStyle = `rgb(${sleeveCol[0]},${sleeveCol[1]},${sleeveCol[2]})`;
+              octx.fillRect(-4, 0, 9, 10);
             }
             octx.restore();
           }
         });
-        [legsL, legsR].forEach((arr) => {
-          for (let i = 0; i < arr.length; i++) {
-            const leg = arr[i];
-            if (!matchesSlot(leg)) continue;
-            octx.save();
-            octx.translate(leg.x, leg.y);
-            octx.rotate(leg.q || 0);
-            const bootCol = isAnime ? (anObj.id === 'saitama' ? '#dc2626' : (anObj.badge || '#0f172a')) : '#0f172a';
-            octx.fillStyle = bootCol;
-            octx.fillRect(-4, 7, 8, 5);
-            octx.fillStyle = '#f8fafc';
-            octx.fillRect(-4, 4, 8, 2);
-            octx.restore();
-          }
-        });
 
+        // 5. Head (t3 hotspot 0.524, 0.952 -> pivot at neck, translate (0, -10) to exact head center!)
         for (let i = 0; i < heads.length; i++) {
           const h = heads[i];
           if (!matchesSlot(h)) continue;
-          if (tone.rgb) {
-            octx.save();
-            octx.translate(h.x, h.y);
-            octx.rotate(h.q || 0);
-            octx.fillStyle = `rgba(${tone.rgb[0]},${tone.rgb[1]},${tone.rgb[2]},0.36)`;
-            octx.fillRect(-7, -7, 14, 14);
-            octx.restore();
+          octx.save();
+          octx.translate(h.x, h.y);
+          octx.rotate(h.q || 0);
+          octx.translate(0, -10);
+          if (isCustomLook) {
+            drawTintedSpriteAnchor(previewImgs.head, 0, 0, 0, 21, 21, 0.5, 0.5, armSkinCol, playerFacing);
           }
-          if (isAnime) drawAnimeHeadRetro(h.x, h.y, h.q, anObj.id, playerFacing);
-          else drawCustomHair(h.x, h.y, h.q, hr);
+          if (isAnime) {
+            drawAnimeHeadRetro(0, 0, 0, anObj.id, playerFacing);
+          } else if (isCustomLook) {
+            if (hr === 'clasico') drawTintedSpriteAnchor(previewImgs.hair, 0, -2, 0, 21, 21, 0.5, 0.5, null, playerFacing);
+            else drawCustomHair(0, 0, 0, hr);
+          }
           if (av !== 'ninguno') {
-            octx.save();
-            octx.translate(h.x, h.y);
-            octx.rotate(h.q || 0);
             octx.font = '15px system-ui, sans-serif';
             octx.textAlign = 'center';
             octx.textBaseline = 'middle';
             octx.fillText(av, 0, -17);
-            octx.restore();
           }
+          octx.restore();
         }
       };
 
       if (state.mode === 'online') {
         const myLook = getMyLook();
         for (let i = 0; i < p1Bodies.length; i++) {
-          const lk = (state.myTeam === 0 && state.mySlot === i) ? myLook : state.slotLooks[`0_${i}`];
+          const lk = (state.myTeam === 0 && state.mySlot === i && !state.spectating) ? myLook : state.slotLooks[`0_${i}`];
           if (lk) renderSlotLook(0, i, lk);
         }
         for (let i = 0; i < p2Bodies.length; i++) {
-          const lk = (state.myTeam === 1 && state.mySlot === i) ? myLook : state.slotLooks[`1_${i}`];
+          const lk = (state.myTeam === 1 && state.mySlot === i && !state.spectating) ? myLook : state.slotLooks[`1_${i}`];
           if (lk) renderSlotLook(1, i, lk);
         }
       } else {
         const myLook = getMyLook();
         for (let i = 0; i < p1Bodies.length; i++) renderSlotLook(0, i, myLook);
+        if (state.mode === 'local') {
+          const p2Lk = getP2Look();
+          for (let i = 0; i < p2Bodies.length; i++) renderSlotLook(1, i, p2Lk);
+        }
       }
 
       const offTourTurnP2 = Boolean(state.tournament && state.tournament.active && state.tournament.activeTurn === 'p2');
@@ -8475,6 +9283,66 @@
       }
       octx.restore();
 
+      // Discrete Spectator Eye Counter (visible cleanly in top-right corner to players & spectators)
+      if (state.mode === 'online' && (state.spectatorCount > 0 || state.spectating)) {
+        const spCnt = Math.max(state.spectating ? 1 : 0, state.spectatorCount || 0);
+        octx.save();
+        octx.fillStyle = 'rgba(15, 23, 42, 0.76)';
+        octx.strokeStyle = 'rgba(56, 189, 248, 0.75)';
+        octx.lineWidth = 1.5;
+        octx.beginPath();
+        octx.roundRect ? octx.roundRect(lwHud - 68, 36, 56, 20, 5) : octx.rect(lwHud - 68, 36, 56, 20);
+        octx.fill();
+        octx.stroke();
+        // Minimal retro pixel eye icon
+        const ex = lwHud - 53, ey = 46;
+        octx.strokeStyle = '#7dd3fc';
+        octx.lineWidth = 1.6;
+        octx.beginPath();
+        octx.moveTo(ex - 7, ey);
+        octx.quadraticCurveTo(ex, ey - 5, ex + 7, ey);
+        octx.quadraticCurveTo(ex, ey + 5, ex - 7, ey);
+        octx.stroke();
+        octx.fillStyle = '#38bdf8';
+        octx.beginPath();
+        octx.arc(ex, ey, 2.2, 0, Math.PI * 2);
+        octx.fill();
+        octx.fillStyle = '#ffffff';
+        octx.font = '800 10.5px system-ui, sans-serif';
+        octx.textAlign = 'left';
+        octx.textBaseline = 'middle';
+        octx.fillText(String(spCnt), ex + 10, ey + 0.5);
+        octx.restore();
+      }
+
+      // Passive Read-Only Spectator Banner + Exit / Next Match Controls
+      if (state.spectating) {
+        octx.save();
+        octx.fillStyle = 'rgba(15, 23, 42, 0.86)';
+        octx.strokeStyle = '#38bdf8';
+        octx.lineWidth = 1.5;
+        octx.beginPath();
+        octx.roundRect ? octx.roundRect(14, 8, 164, 24, 5) : octx.rect(14, 8, 164, 24);
+        octx.fill();
+        octx.stroke();
+        octx.fillStyle = '#7dd3fc';
+        octx.font = '900 10px system-ui, sans-serif';
+        octx.textAlign = 'center';
+        octx.textBaseline = 'middle';
+        octx.fillText('SPECTATING · SALIR', 96, 20);
+        if (state.activeAutoCup) {
+          octx.fillStyle = 'rgba(20, 83, 45, 0.86)';
+          octx.strokeStyle = '#22c55e';
+          octx.beginPath();
+          octx.roundRect ? octx.roundRect(184, 8, 84, 24, 5) : octx.rect(184, 8, 84, 24);
+          octx.fill();
+          octx.stroke();
+          octx.fillStyle = '#ffffff';
+          octx.fillText('SIGUIENTE ▸', 226, 20);
+        }
+        octx.restore();
+      }
+
       // Compact graphical icon button to manually switch teammate (no long text)
       if (hasTeammateBotsForMe()) {
         const myTeamIdxHud = state.mode === 'online' ? state.myTeam : 0;
@@ -8608,14 +9476,15 @@
         octx.restore();
       }
 
-      // World Cup Original Random Team Roulette Draw Card (ONLY during initial Match 1 draw!)
+      // World Cup Country Pick (Offline) & Random Group Draw Roulette Card (ONLY on Match 1!)
       if (state.teamDrawAnim && now < state.teamDrawAnim.until) {
         const td = state.teamDrawAnim;
         const lwD = (rt && rt.O) ? rt.O : 700;
         const lhD = (rt && rt.N) ? rt.N : 400;
+        const isPick = td.stage === 'pick';
         const elapsedD = Math.max(0, now - td.startedAt);
         const durD = Math.max(800, td.until - td.startedAt);
-        const locked = elapsedD >= durD * 0.68;
+        const locked = !isPick && elapsedD >= durD * 0.68;
         if (locked && !td.thudPlayed) {
           playGameSound('thud1', -2);
           td.thudPlayed = true;
@@ -8626,14 +9495,17 @@
         if (previewImgs.selecaoBack && previewImgs.selecaoBack.complete && previewImgs.selecaoBack.naturalWidth) {
           octx.drawImage(previewImgs.selecaoBack, 0, 0, 700, 400);
         }
-        octx.fillStyle = 'rgba(4, 14, 10, 0.62)';
+        octx.fillStyle = 'rgba(4, 14, 10, 0.64)';
         octx.fillRect(0, 0, 700, 400);
-        drawGamePixelText(`${td.cupName} · seleccion aleatoria`, 350, 18, 0.72, 'center', '#facc15');
+        const titleHdr = isPick
+          ? (td.is2p ? `elige pais para ${td.pickWho === 2 ? (state.p2Name || 'j2') : (state.playerName || 'j1')}!` : `${td.cupName} · elige tu pais`)
+          : `${td.cupName} · sorteo de grupos`;
+        drawGamePixelText(titleHdr, 350, 18, 0.68, 'center', '#facc15');
 
         // Exact 7x2 native selecao_block + selecao_flag grid!
-        const spinProgress = Math.min(1, elapsedD / (durD * 0.68));
+        const spinProgress = isPick ? 0 : Math.min(1, elapsedD / (durD * 0.68));
         const easeStep = Math.floor(Math.pow(spinProgress, 0.65) * (td.steps.length - 1));
-        const activeSlot = locked ? td.finalSlot : td.steps[easeStep];
+        const activeSlot = isPick ? td.finalSlot : (locked ? td.finalSlot : td.steps[easeStep]);
         for (let fi = 0; fi < NATIVE_FLAGS.length; fi++) {
           const col = fi % 7;
           const row = Math.floor(fi / 7);
@@ -8658,19 +9530,36 @@
           }
         }
 
-        // Bottom Matchup Reveal Box (same game retro card style!)
+        // Bottom Matchup / Random Group Reveal Box (same game retro card style!)
         octx.fillStyle = locked ? 'rgba(20, 83, 45, 0.92)' : 'rgba(10, 24, 20, 0.90)';
-        octx.fillRect(90, 260, 520, 114);
+        octx.fillRect(90, 260, 520, 118);
         octx.strokeStyle = locked ? '#fde047' : '#38bdf8';
         octx.lineWidth = 3;
-        octx.strokeRect(90, 260, 520, 114);
-        drawGamePixelText(locked ? '¡equipos sorteados!' : 'sorteando equipo aleatorio...', 350, 272, 0.56, 'center', '#fde047');
-        drawTeamFlag(td.myClub, 130, 300, 64, 40, locked ? td.p1FlagIdx : activeSlot, null);
-        drawGamePixelText(td.myClub, 208, 309, 0.56, 'left', '#93c5fd');
-        drawGamePixelText('vs', 350, 312, 0.54, 'center', '#facc15');
-        drawTeamFlag(td.oppName, 506, 300, 64, 40, td.oppFlagIdx, null);
-        drawGamePixelText(td.oppName, 496, 309, 0.56, 'right', '#f87171');
-        drawGamePixelText(state.mode === 'online' ? 'preparando estadio...' : 'toca para empezar rapido', 350, 350, 0.39, 'center', '#cbd5e1');
+        octx.strokeRect(90, 260, 520, 118);
+        const grpLetters = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'];
+        const spinGrp = td.assignedGroupLetter
+          ? (locked ? td.assignedGroupLetter : grpLetters[Math.floor(now / 90) % 4])
+          : '';
+        const boxHead = isPick
+          ? `toca una bandera o confirma (${td.myNation})`
+          : (locked
+            ? (spinGrp ? `¡grupo ${spinGrp} sorteado!` : '¡sorteo listo!')
+            : (spinGrp ? `sorteando grupo: grupo ${spinGrp}...` : 'sorteando llaves...'));
+        drawGamePixelText(boxHead, 350, 270, 0.50, 'center', '#fde047');
+        drawTeamFlag(td.myClub, 130, 296, 64, 40, isPick ? td.p1FlagIdx : (locked ? td.p1FlagIdx : activeSlot), null);
+        drawGamePixelText(`${td.myClub} (${td.myNation.slice(0, 7)})`, 204, 306, 0.48, 'left', '#93c5fd');
+        drawGamePixelText('vs', 350, 308, 0.50, 'center', '#facc15');
+        drawTeamFlag(td.oppName, 506, 296, 64, 40, td.oppFlagIdx, null);
+        drawGamePixelText(td.oppName, 496, 306, 0.48, 'right', '#f87171');
+        if (isPick) {
+          octx.fillStyle = 'rgba(20, 83, 45, 0.88)';
+          octx.fillRect(180, 344, 340, 26);
+          octx.strokeStyle = '#22c55e';
+          octx.strokeRect(180, 344, 340, 26);
+          drawGamePixelText('confirmar pais y sortear grupo', 350, 349, 0.44, 'center', '#ffffff');
+        } else {
+          drawGamePixelText(state.mode === 'online' ? 'preparando estadio...' : 'toca para empezar rapido', 350, 350, 0.39, 'center', '#cbd5e1');
+        }
         octx.restore();
       }
 

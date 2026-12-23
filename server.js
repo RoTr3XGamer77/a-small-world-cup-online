@@ -101,18 +101,36 @@ function formatCfgLabel(cfg) {
 
 function normalizeCfg(raw) {
   const c = raw && typeof raw === 'object' ? raw : {};
+  const tn = typeof c.tn === 'string' ? c.tn : 'off';
+  const rawRd = Number(c.rd) || 1;
   return {
     p1: Math.max(1, Math.min(5, Number(c.p1) || 1)),
     p2: Math.max(1, Math.min(5, Number(c.p2) || 1)),
     pi: Number(c.pi) || 0,
-    rd: Number(c.rd) || 1,
+    rd: tn !== 'off' ? Math.max(1, Math.min(2, rawRd)) : rawRd,
     tc: c.tc || 'closest',
     ep: Boolean(c.ep),
     ab: true,
     me: typeof c.me === 'string' ? c.me : 't90',
-    tn: typeof c.tn === 'string' ? c.tn : 'off',
-    rg: typeof c.rg === 'string' ? c.rg : 'global'
+    tn,
+    rg: typeof c.rg === 'string' ? c.rg : 'global',
+    privMode: c.privMode === 'approval' ? 'approval' : 'auto'
   };
+}
+
+function getPendingJoinsList(room) {
+  if (!room || !room.pendingJoins) return [];
+  const out = [];
+  for (const req of room.pendingJoins.values()) {
+    out.push({ id: req.id, name: req.name, look: req.look || null });
+  }
+  return out;
+}
+
+function broadcastSpectatorCount(room) {
+  if (!room || !room.spectators) return;
+  const payload = { type: 'spectator_count', count: room.spectators.size };
+  broadcastToRoom(room, payload, null, true);
 }
 
 function getPlayersRoster(room) {
@@ -192,7 +210,7 @@ function reconcileSlotsForCfg(room) {
   }
 }
 
-function broadcastToRoom(room, obj, excludeSocket) {
+function broadcastToRoom(room, obj, excludeSocket, includeSpectators = true) {
   const frame = encodeWsFrame(JSON.stringify(obj));
   if (room.host && room.host !== excludeSocket && !room.host.destroyed && room.host.writable) {
     try { room.host.write(frame); } catch (_) {}
@@ -200,6 +218,13 @@ function broadcastToRoom(room, obj, excludeSocket) {
   for (const g of room.guests.values()) {
     if (g && g !== excludeSocket && !g.destroyed && g.writable) {
       try { g.write(frame); } catch (_) {}
+    }
+  }
+  if (includeSpectators && room.spectators && room.spectators.size > 0) {
+    for (const sp of room.spectators) {
+      if (sp && sp !== excludeSocket && !sp.destroyed && sp.writable) {
+        try { sp.write(frame); } catch (_) {}
+      }
     }
   }
 }
@@ -235,7 +260,8 @@ function getPublicRoomsList() {
 
 function broadcastRoomsList() {
   const list = getPublicRoomsList();
-  const frame = encodeWsFrame(JSON.stringify({ type: 'rooms_list', rooms: list }));
+  const autoList = typeof getAutoTournamentsList === 'function' ? getAutoTournamentsList() : [];
+  const frame = encodeWsFrame(JSON.stringify({ type: 'rooms_list', rooms: list, autoTournaments: autoList }));
   for (const s of allClients) {
     if (!s.destroyed && s.writable && !s._inMatch) {
       try { s.write(frame); } catch (_) {}
@@ -282,7 +308,34 @@ function generateRoomCode() {
   return rooms.has(code) ? generateRoomCode() : code;
 }
 
+function cleanupSpectator(socket) {
+  const scCode = socket._spectatingCode;
+  if (!scCode) return;
+  socket._spectatingCode = null;
+  const sRoom = rooms.get(scCode);
+  if (sRoom && sRoom.spectators && sRoom.spectators.has(socket)) {
+    sRoom.spectators.delete(socket);
+    broadcastSpectatorCount(sRoom);
+  }
+}
+
+function cleanupPendingRequest(socket) {
+  const pCode = socket._pendingRoomCode;
+  if (!pCode) return;
+  socket._pendingRoomCode = null;
+  const pRoom = rooms.get(pCode);
+  if (pRoom && pRoom.pendingJoins && socket._pendingPeerId) {
+    pRoom.pendingJoins.delete(socket._pendingPeerId);
+    if (pRoom.host && !pRoom.host.destroyed && pRoom.host.writable) {
+      sendWs(pRoom.host, { type: 'join_pending_list', pending: getPendingJoinsList(pRoom) });
+    }
+  }
+  socket._pendingPeerId = null;
+}
+
 function cleanupClient(socket) {
+  cleanupSpectator(socket);
+  cleanupPendingRequest(socket);
   const code = socket._roomCode;
   if (!code) return;
   const room = rooms.get(code);
@@ -327,6 +380,23 @@ function cleanupClient(socket) {
         g._inMatch = false;
       }
       rooms.delete(code);
+      if (room.spectators) {
+        for (const sp of room.spectators) {
+          if (sp && !sp.destroyed && sp.writable) {
+            sp._spectatingCode = null;
+            sendWs(sp, { type: 'spectate_ended', reason: 'El anfitrión cerró la sala.' });
+          }
+        }
+      }
+      if (room.pendingJoins) {
+        for (const req of room.pendingJoins.values()) {
+          if (req && req.socket) {
+            req.socket._pendingRoomCode = null;
+            req.socket._pendingPeerId = null;
+            sendWs(req.socket, { type: 'join_rejected', code, message: 'Sala cerrada.' });
+          }
+        }
+      }
       broadcastRoomsList();
     }
   } else if (socket._peerId && room.guests.has(socket._peerId)) {
@@ -358,15 +428,22 @@ function cleanupClient(socket) {
 }
 
 function handleMessage(socket, rawText) {
-  // Fast-path relay for high-frequency state (host -> all guests) & impulse (guest -> host)
+  // Fast-path relay for high-frequency state (host -> all guests & passive spectators) & impulse (guest -> host)
   if (rawText.charCodeAt(0) === 123 && socket._roomCode) {
     if (rawText.startsWith('{"type":"state"')) {
       const room = rooms.get(socket._roomCode);
-      if (room && room.host === socket && room.guests.size > 0) {
+      if (room && room.host === socket && (room.guests.size > 0 || (room.spectators && room.spectators.size > 0))) {
         const frame = encodeWsFrame(rawText);
         for (const g of room.guests.values()) {
           if (g && !g.destroyed && g.writable) {
             try { g.write(frame); } catch (_) {}
+          }
+        }
+        if (room.spectators && room.spectators.size > 0) {
+          for (const sp of room.spectators) {
+            if (sp && !sp.destroyed && sp.writable) {
+              try { sp.write(frame); } catch (_) {}
+            }
           }
         }
       }
@@ -396,13 +473,19 @@ function handleMessage(socket, rawText) {
       const hostName = String(msg.hostName || 'Host').slice(0, 12);
       const cfg = normalizeCfg(msg.cfg);
 
+      const privMode = msg.privMode === 'approval' ? 'approval' : (cfg.privMode || 'auto');
+      cfg.privMode = privMode;
+
       const room = {
         code,
         host: socket,
         guests: new Map(),
         players: new Map(),
+        pendingJoins: new Map(),
+        spectators: new Set(),
         hostName,
         isPublic: msg.isPublic !== false,
+        privMode,
         cfg,
         cfgLabel: formatCfgLabel(cfg),
         inMatch: false,
@@ -430,6 +513,8 @@ function handleMessage(socket, rawText) {
         peerId: 'host',
         myTeam: 0,
         mySlot: 0,
+        isPublic: room.isPublic,
+        privMode: room.privMode,
         cfg,
         players: getPlayersRoster(room),
         lanUrl: `http://${getLocalIP()}:${PORT}`
@@ -440,7 +525,11 @@ function handleMessage(socket, rawText) {
 
     case 'list_rooms': {
       socket._inMatch = false;
-      sendWs(socket, { type: 'rooms_list', rooms: getPublicRoomsList() });
+      sendWs(socket, {
+        type: 'rooms_list',
+        rooms: getPublicRoomsList(),
+        autoTournaments: getAutoTournamentsList(socket)
+      });
       break;
     }
 
@@ -462,7 +551,7 @@ function handleMessage(socket, rawText) {
         return;
       }
       if (room.inMatch) {
-        sendWs(socket, { type: 'error', message: `La partida de "${code}" ya comenzó.` });
+        sendWs(socket, { type: 'error', message: `La partida de "${code}" ya comenzó. Puedes espectearla.` });
         return;
       }
       const maxP = getMaxPlayers(room);
@@ -471,10 +560,33 @@ function handleMessage(socket, rawText) {
         sendWs(socket, { type: 'error', message: `La sala "${code}" ya está llena (${room.players.size}/${maxP}).` });
         return;
       }
-      cleanupClient(socket);
-      const peerId = 'g_' + crypto.randomBytes(4).toString('hex');
       const rawLookName = msg.look && msg.look.name ? String(msg.look.name).trim() : '';
       const playerName = (rawLookName || String(msg.playerName || 'Jugador')).slice(0, 12);
+
+      // Private Room with Host Approval Mode
+      if (!room.isPublic && room.privMode === 'approval') {
+        cleanupClient(socket);
+        const peerId = 'g_' + crypto.randomBytes(4).toString('hex');
+        room.pendingJoins.set(peerId, { id: peerId, name: playerName, look: msg.look || null, socket });
+        socket._pendingRoomCode = code;
+        socket._pendingPeerId = peerId;
+        socket._playerName = playerName;
+        sendWs(socket, { type: 'join_pending', code, peerId, hostName: room.hostName || 'Anfitrión' });
+        if (room.host && !room.host.destroyed && room.host.writable) {
+          sendWs(room.host, {
+            type: 'join_request',
+            code,
+            peerId,
+            name: playerName,
+            look: msg.look || null,
+            pending: getPendingJoinsList(room)
+          });
+        }
+        return;
+      }
+
+      cleanupClient(socket);
+      const peerId = 'g_' + crypto.randomBytes(4).toString('hex');
       const playerInfo = {
         id: peerId,
         name: playerName,
@@ -500,11 +612,114 @@ function handleMessage(socket, rawText) {
         myTeam: assigned.team,
         mySlot: assigned.slot,
         cfg: room.cfg,
-        players: roster
+        players: roster,
+        spectatorCount: room.spectators ? room.spectators.size : 0
       });
       broadcastToRoom(room, { type: 'peer_joined', code, peerId, player: playerInfo, players: roster, cfg: room.cfg }, socket);
       broadcastToRoom(room, { type: 'room_players', players: roster, cfg: room.cfg });
       broadcastRoomsList();
+      break;
+    }
+
+    case 'join_decision': {
+      const code = socket._roomCode;
+      const room = code && rooms.get(code);
+      if (!room || room.host !== socket || !room.pendingJoins) break;
+      const peerId = String(msg.peerId || '');
+      const req = room.pendingJoins.get(peerId);
+      if (!req) {
+        sendWs(socket, { type: 'join_pending_list', pending: getPendingJoinsList(room) });
+        break;
+      }
+      room.pendingJoins.delete(peerId);
+      const reqSock = req.socket;
+      if (reqSock) {
+        reqSock._pendingRoomCode = null;
+        reqSock._pendingPeerId = null;
+      }
+      if (!msg.accept || !reqSock || reqSock.destroyed || !reqSock.writable) {
+        if (reqSock && !reqSock.destroyed && reqSock.writable) {
+          sendWs(reqSock, { type: 'join_rejected', code, message: 'El anfitrión rechazó la solicitud.' });
+        }
+        sendWs(socket, { type: 'join_pending_list', pending: getPendingJoinsList(room) });
+        break;
+      }
+      if (room.inMatch) {
+        sendWs(reqSock, { type: 'join_rejected', code, message: 'La partida ya comenzó.' });
+        sendWs(socket, { type: 'join_pending_list', pending: getPendingJoinsList(room) });
+        break;
+      }
+      const maxP = getMaxPlayers(room);
+      const assigned = assignNextSlot(room);
+      if (!assigned || room.players.size >= maxP) {
+        sendWs(reqSock, { type: 'join_rejected', code, message: 'La sala ya se llenó.' });
+        sendWs(socket, { type: 'join_pending_list', pending: getPendingJoinsList(room) });
+        break;
+      }
+      const playerInfo = {
+        id: peerId,
+        name: req.name,
+        team: assigned.team,
+        slot: assigned.slot,
+        look: req.look || null,
+        isHost: false
+      };
+      room.guests.set(peerId, reqSock);
+      room.players.set(peerId, playerInfo);
+      reqSock._roomCode = code;
+      reqSock._role = 'guest';
+      reqSock._peerId = peerId;
+      reqSock._inMatch = false;
+      const roster = getPlayersRoster(room);
+      sendWs(reqSock, {
+        type: 'room_joined',
+        code,
+        role: 'guest',
+        peerId,
+        myTeam: assigned.team,
+        mySlot: assigned.slot,
+        cfg: room.cfg,
+        players: roster,
+        spectatorCount: room.spectators ? room.spectators.size : 0
+      });
+      broadcastToRoom(room, { type: 'peer_joined', code, peerId, player: playerInfo, players: roster, cfg: room.cfg }, reqSock);
+      broadcastToRoom(room, { type: 'room_players', players: roster, cfg: room.cfg });
+      sendWs(socket, { type: 'join_pending_list', pending: getPendingJoinsList(room) });
+      broadcastRoomsList();
+      break;
+    }
+
+    case 'spectate_room': {
+      const code = String(msg.code || '').trim().toUpperCase();
+      const room = rooms.get(code);
+      if (!room) {
+        sendWs(socket, { type: 'error', message: `Partido "${code}" no encontrado o ya terminó.` });
+        break;
+      }
+      cleanupClient(socket);
+      if (!room.spectators) room.spectators = new Set();
+      room.spectators.add(socket);
+      socket._spectatingCode = code;
+      socket._inMatch = !!room.inMatch;
+      sendWs(socket, {
+        type: 'spectate_joined',
+        code,
+        hostName: room.hostName || 'Anfitrión',
+        cfg: room.cfg,
+        players: getPlayersRoster(room),
+        inMatch: !!room.inMatch,
+        spectatorCount: room.spectators.size,
+        autoTid: msg.autoTid || null,
+        autoMatchId: msg.autoMatchId || null
+      });
+      broadcastSpectatorCount(room);
+      break;
+    }
+
+    case 'leave_spectate': {
+      cleanupSpectator(socket);
+      socket._inMatch = false;
+      sendWs(socket, { type: 'left_spectate' });
       break;
     }
 
@@ -534,6 +749,21 @@ function handleMessage(socket, rawText) {
         for (const g of room.guests.values()) g._inMatch = true;
         const roster = getPlayersRoster(room);
         broadcastToRoom(room, { type: 'start_match', cfg: msg.cfg || room.cfg, players: roster }, socket);
+        broadcastRoomsList();
+      }
+      break;
+    }
+
+    case 'return_to_lobby': {
+      const code = socket._roomCode;
+      const room = code && rooms.get(code);
+      if (room && room.host === socket) {
+        room.inMatch = false;
+        room.expiresAt = Date.now() + ROOM_TTL_MS;
+        socket._inMatch = false;
+        for (const g of room.guests.values()) g._inMatch = false;
+        const roster = getPlayersRoster(room);
+        broadcastToRoom(room, { type: 'return_to_lobby', code, cfg: room.cfg, players: roster });
         broadcastRoomsList();
       }
       break;
@@ -614,6 +844,11 @@ function handleMessage(socket, rawText) {
       const room = rooms.get(socket._roomCode);
       if (room && room.host === socket && msg.cfg) {
         room.cfg = normalizeCfg(msg.cfg);
+        if (typeof msg.isPublic === 'boolean') room.isPublic = msg.isPublic;
+        if (msg.privMode === 'approval' || msg.privMode === 'auto') {
+          room.privMode = msg.privMode;
+          room.cfg.privMode = msg.privMode;
+        }
         reconcileSlotsForCfg(room);
         room.cfgLabel = formatCfgLabel(room.cfg);
         const roster = getPlayersRoster(room);
@@ -621,6 +856,103 @@ function handleMessage(socket, rawText) {
         broadcastToRoom(room, { type: 'room_players', players: roster, cfg: room.cfg });
         broadcastRoomsList();
       }
+      break;
+    }
+
+    case 'list_auto_tournaments': {
+      sendWs(socket, { type: 'auto_tournaments_list', autoTournaments: getAutoTournamentsList(socket) });
+      break;
+    }
+
+    case 'create_auto_tournament': {
+      const sizeOpts = [4, 6, 8, 16, 32];
+      const targetSize = sizeOpts.includes(Number(msg.size)) ? Number(msg.size) : 8;
+      const rounds = Math.max(1, Math.min(2, Number(msg.rounds) || 1));
+      const p1 = Math.max(1, Math.min(5, Number(msg.p1) || 1));
+      const p2 = p1;
+      const tid = 'FC' + generateRoomCode();
+      const playerName = String((msg.look && msg.look.name) || msg.playerName || 'Anfitrión').slice(0, 12);
+      const cup = createAutoTournamentRecord({
+        tid,
+        code: tid.slice(2),
+        title: String(msg.title || `COPA ${playerName.slice(0, 8)}`).toUpperCase(),
+        isGameHosted: false,
+        isPublic: msg.isPublic !== false,
+        targetSize,
+        rounds,
+        rg: typeof msg.rg === 'string' ? msg.rg : 'global',
+        me: typeof msg.me === 'string' ? msg.me : 't90',
+        p1,
+        p2,
+        ownerName: playerName
+      });
+      autoTournaments.set(tid, cup);
+      addPlayerToAutoTournament(cup, socket, playerName, msg.look || null, true);
+      broadcastAutoTournamentsList();
+      break;
+    }
+
+    case 'join_auto_tournament': {
+      const rawKey = String(msg.tid || msg.code || '').trim().toUpperCase();
+      let cup = autoTournaments.get(rawKey) || autoTournaments.get('FC' + rawKey);
+      if (!cup) {
+        for (const c of autoTournaments.values()) {
+          if (c.code === rawKey || c.tid === rawKey) { cup = c; break; }
+        }
+      }
+      if (!cup) {
+        sendWs(socket, { type: 'error', message: `Torneo "${rawKey}" no encontrado.` });
+        break;
+      }
+      if (cup.status !== 'lobby') {
+        sendWs(socket, { type: 'error', message: 'El torneo ya inició.' });
+        break;
+      }
+      const playerName = String((msg.look && msg.look.name) || msg.playerName || 'Jugador').slice(0, 12);
+      addPlayerToAutoTournament(cup, socket, playerName, msg.look || null, cup.players.size === 0);
+      broadcastAutoTournamentsList();
+      break;
+    }
+
+    case 'leave_auto_tournament': {
+      leaveAutoTournamentOnDisconnect(socket, true);
+      broadcastAutoTournamentsList();
+      break;
+    }
+
+    case 'start_auto_vote': {
+      const tid = String(msg.tid || socket._autoTid || '');
+      const cup = autoTournaments.get(tid);
+      if (cup && cup.status === 'lobby' && cup.players.size >= 1) {
+        startAutoTournamentVoting(cup);
+        broadcastAutoTournamentsList();
+      }
+      break;
+    }
+
+    case 'vote_auto_tournament': {
+      const tid = String(msg.tid || socket._autoTid || '');
+      const cup = autoTournaments.get(tid);
+      if (!cup || cup.status !== 'voting') break;
+      const validMe = ['t90', 't25', 't120', 'gg', 'g3', 'g5'];
+      const pick = validMe.includes(msg.me) ? msg.me : 't90';
+      const pid = socket._autoPid;
+      if (pid && cup.players.has(pid)) {
+        cup.votes.set(pid, pick);
+        broadcastAutoTournamentState(cup);
+      }
+      break;
+    }
+
+    case 'auto_match_done': {
+      const tid = String(msg.tid || socket._autoTid || '');
+      const cup = autoTournaments.get(tid);
+      if (!cup || cup.status !== 'playing') break;
+      const matchId = String(msg.matchId || '');
+      const s0 = Math.max(0, Number(msg.s0) || 0);
+      const s1 = Math.max(0, Number(msg.s1) || 0);
+      const rs = Array.isArray(msg.rs) ? msg.rs : [];
+      resolveAutoTournamentMatch(cup, matchId, s0, s1, rs, socket);
       break;
     }
 
@@ -719,6 +1051,7 @@ server.on('upgrade', (req, socket) => {
 
       if (opcode === 0x8) {
         cleanupClient(socket);
+        leaveAutoTournamentOnDisconnect(socket, true);
         socket.end();
         return;
       } else if (opcode === 0x9) {
@@ -729,9 +1062,537 @@ server.on('upgrade', (req, socket) => {
     }
   });
 
-  socket.on('close', () => { allClients.delete(socket); cleanupClient(socket); });
-  socket.on('error', () => { allClients.delete(socket); cleanupClient(socket); });
+  socket.on('close', () => { allClients.delete(socket); cleanupClient(socket); leaveAutoTournamentOnDisconnect(socket, true); });
+  socket.on('error', () => { allClients.delete(socket); cleanupClient(socket); leaveAutoTournamentOnDisconnect(socket, true); });
 });
+
+// =========================================================================
+// SERVER-HOSTED DYNAMIC GAME TOURNAMENTS + FRIEND CUPS + 6S VOTING + SPECTATE
+// =========================================================================
+const AUTO_CUP_NATIONS = [
+  'ARGENTINA', 'BRASIL', 'FRANCIA', 'ESPANA', 'ALEMANIA', 'INGLATERRA',
+  'PORTUGAL', 'HOLANDA', 'URUGUAY', 'ITALIA', 'BELGICA', 'CROACIA',
+  'COLOMBIA', 'MEXICO', 'JAPON', 'MARRUECOS', 'USA', 'COREA SUR',
+  'NIGERIA', 'SUIZA', 'SENEGAL', 'DINAMARCA', 'CHILE', 'ECUADOR',
+  'SUECIA', 'POLONIA', 'AUSTRALIA', 'CANADA', 'EGIPTO', 'PERU',
+  'ESCOCIA', 'AUSTRIA'
+];
+const autoTournaments = new Map();
+
+function createAutoTournamentRecord(opts) {
+  return {
+    tid: opts.tid,
+    code: opts.code || opts.tid,
+    title: opts.title || 'COPA MUNDIAL EN VIVO',
+    isGameHosted: !!opts.isGameHosted,
+    isPublic: opts.isPublic !== false,
+    ownerName: opts.ownerName || 'JUEGO',
+    targetSize: opts.targetSize || 0, // 0 = dynamic based on online players!
+    rounds: Math.max(1, Math.min(2, Number(opts.rounds) || 1)),
+    rg: opts.rg || 'global',
+    me: opts.me || 't90',
+    p1: opts.p1 || 1,
+    p2: opts.p2 || 1,
+    status: 'lobby', // 'lobby' | 'voting' | 'playing' | 'between' | 'champion'
+    lobbyStartsAt: 0,
+    voteEndsAt: 0,
+    betweenEndsAt: 0,
+    championAt: 0,
+    players: new Map(), // pid -> { pid, name, look, socket, club, alive, isOwner }
+    votes: new Map(), // pid -> meId
+    phase: 'lobby', // 'qf' | 'sf' | 'final' | 'r16' | 'r32' | 'playin'
+    phaseTitle: 'SALA DE TORNEO',
+    bracket: [], // [{ id, a, b, sa, sb, rs, winner, status, roomCode, isCpuOnly }]
+    byes: [],
+    eliminated: [],
+    champion: ''
+  };
+}
+
+function seedStandingGameCups() {
+  if (!autoTournaments.has('GCUP1')) {
+    autoTournaments.set('GCUP1', createAutoTournamentRecord({
+      tid: 'GCUP1',
+      code: 'GCUP1',
+      title: 'COPA MUNDIAL DEL JUEGO (1R)',
+      isGameHosted: true,
+      isPublic: true,
+      rounds: 1,
+      rg: 'global',
+      me: 't90'
+    }));
+  }
+  if (!autoTournaments.has('GCUP2')) {
+    autoTournaments.set('GCUP2', createAutoTournamentRecord({
+      tid: 'GCUP2',
+      code: 'GCUP2',
+      title: 'COPA PRO DEL JUEGO (2R)',
+      isGameHosted: true,
+      isPublic: true,
+      rounds: 2,
+      rg: 'global',
+      me: 'g3'
+    }));
+  }
+}
+seedStandingGameCups();
+
+function resetStandingGameCup(cup) {
+  const fresh = createAutoTournamentRecord({
+    tid: cup.tid,
+    code: cup.code,
+    title: cup.title,
+    isGameHosted: true,
+    isPublic: true,
+    rounds: cup.rounds,
+    rg: cup.rg,
+    me: cup.me
+  });
+  autoTournaments.set(cup.tid, fresh);
+}
+
+function computeDynamicPhaseLabel(humanCount, targetSize) {
+  const sz = targetSize > 0
+    ? targetSize
+    : (humanCount <= 4 ? 4 : (humanCount <= 8 ? 8 : (humanCount <= 16 ? 16 : 32)));
+  if (sz === 32) return { size: 32, phase: 'r32', title: '16AVOS DE FINAL' };
+  if (sz === 16) return { size: 16, phase: 'r16', title: 'OCTAVOS DE FINAL' };
+  if (sz === 8) return { size: 8, phase: 'qf', title: 'CUARTOS DE FINAL' };
+  if (sz === 6) return { size: 6, phase: 'playin', title: 'FASE 6 EQUIPOS' };
+  return { size: 4, phase: 'sf', title: 'SEMIFINALES' };
+}
+
+function getAutoTournamentsList(forSocket) {
+  const now = Date.now();
+  const list = [];
+  for (const cup of autoTournaments.values()) {
+    const isMember = forSocket && forSocket._autoTid === cup.tid;
+    if (!cup.isPublic && !isMember) continue;
+    const dyn = computeDynamicPhaseLabel(cup.players.size, cup.targetSize);
+    list.push({
+      tid: cup.tid,
+      code: cup.code,
+      title: cup.title,
+      isGameHosted: cup.isGameHosted,
+      isPublic: cup.isPublic,
+      ownerName: cup.ownerName,
+      status: cup.status,
+      playersCount: cup.players.size,
+      targetSize: cup.targetSize || dyn.size,
+      phasePreview: dyn.title,
+      rounds: cup.rounds,
+      me: cup.me,
+      secsLeft: cup.status === 'voting'
+        ? Math.max(0, Math.ceil((cup.voteEndsAt - now) / 1000))
+        : (cup.lobbyStartsAt > now ? Math.max(0, Math.ceil((cup.lobbyStartsAt - now) / 1000)) : 0)
+    });
+  }
+  return list;
+}
+
+function serializeAutoTournamentState(cup) {
+  const now = Date.now();
+  const dyn = computeDynamicPhaseLabel(cup.players.size, cup.targetSize);
+  const voteCounts = {};
+  for (const v of cup.votes.values()) voteCounts[v] = (voteCounts[v] || 0) + 1;
+  return {
+    tid: cup.tid,
+    code: cup.code,
+    title: cup.title,
+    isGameHosted: cup.isGameHosted,
+    isPublic: cup.isPublic,
+    ownerName: cup.ownerName,
+    status: cup.status,
+    phase: cup.status === 'lobby' || cup.status === 'voting' ? dyn.phase : cup.phase,
+    phaseTitle: cup.status === 'lobby' || cup.status === 'voting' ? dyn.title : cup.phaseTitle,
+    targetSize: cup.targetSize || dyn.size,
+    rounds: cup.rounds,
+    me: cup.me,
+    p1: cup.p1,
+    p2: cup.p2,
+    voteEndsAt: cup.voteEndsAt,
+    voteSecsLeft: cup.status === 'voting' ? Math.max(0, Math.ceil((cup.voteEndsAt - now) / 1000)) : 0,
+    lobbySecsLeft: cup.lobbyStartsAt > now ? Math.max(0, Math.ceil((cup.lobbyStartsAt - now) / 1000)) : 0,
+    voteCounts,
+    players: Array.from(cup.players.values()).map((p) => ({
+      pid: p.pid,
+      name: p.name,
+      flag: p.club || 'ARGENTINA',
+      alive: p.alive !== false,
+      isOwner: !!p.isOwner,
+      vote: cup.votes.get(p.pid) || null
+    })),
+    bracket: cup.bracket.map((m) => ({
+      id: m.id,
+      aName: m.a.name,
+      aFlag: m.a.club,
+      aPid: m.a.pid || null,
+      bName: m.b.name,
+      bFlag: m.b.club,
+      bPid: m.b.pid || null,
+      sa: m.sa,
+      sb: m.sb,
+      rs: m.rs || [],
+      winner: m.winner ? m.winner.name : null,
+      status: m.status,
+      roomCode: m.roomCode || null,
+      isCpuOnly: !!m.isCpuOnly
+    })),
+    eliminated: cup.eliminated.slice(-16),
+    champion: cup.champion || ''
+  };
+}
+
+function broadcastAutoTournamentState(cup) {
+  const payload = serializeAutoTournamentState(cup);
+  const frame = encodeWsFrame(JSON.stringify({ type: 'auto_tour_state', cup: payload }));
+  for (const p of cup.players.values()) {
+    if (p.socket && !p.socket.destroyed && p.socket.writable) {
+      try { p.socket.write(frame); } catch (_) {}
+    }
+  }
+}
+
+function broadcastAutoTournamentsList() {
+  for (const s of allClients) {
+    if (!s.destroyed && s.writable && !s._inMatch) {
+      sendWs(s, { type: 'auto_tournaments_list', autoTournaments: getAutoTournamentsList(s) });
+    }
+  }
+}
+
+function addPlayerToAutoTournament(cup, socket, name, look, isOwner) {
+  if (socket._autoTid && socket._autoTid !== cup.tid) {
+    leaveAutoTournamentOnDisconnect(socket, false);
+  }
+  const pid = socket._autoPid || ('at_' + crypto.randomBytes(4).toString('hex'));
+  const club = AUTO_CUP_NATIONS[cup.players.size % AUTO_CUP_NATIONS.length];
+  cup.players.set(pid, {
+    pid,
+    name: name || 'Jugador',
+    look: look || null,
+    socket,
+    club,
+    alive: true,
+    isOwner: !!isOwner
+  });
+  socket._autoTid = cup.tid;
+  socket._autoPid = pid;
+  if (cup.isGameHosted && cup.status === 'lobby' && !cup.lobbyStartsAt) {
+    cup.lobbyStartsAt = Date.now() + 12000;
+  }
+  if (!cup.isGameHosted && cup.status === 'lobby' && cup.targetSize > 0 && cup.players.size >= cup.targetSize) {
+    startAutoTournamentVoting(cup);
+  } else {
+    broadcastAutoTournamentState(cup);
+  }
+}
+
+function leaveAutoTournamentOnDisconnect(socket, shouldBroadcast) {
+  const tid = socket._autoTid;
+  const pid = socket._autoPid;
+  socket._autoTid = null;
+  if (!tid || !pid) return;
+  const cup = autoTournaments.get(tid);
+  if (!cup) return;
+  cup.players.delete(pid);
+  cup.votes.delete(pid);
+  if (cup.status === 'playing') {
+    for (const m of cup.bracket) {
+      if (m.status === 'playing' && (m.a.pid === pid || m.b.pid === pid)) {
+        const s0 = m.a.pid === pid ? 0 : 1;
+        const s1 = m.b.pid === pid ? 0 : 1;
+        resolveAutoTournamentMatch(cup, m.id, s0, s1, [{ r: 1, s0, s1 }], null);
+      }
+    }
+  }
+  if (cup.players.size === 0) {
+    if (cup.isGameHosted) resetStandingGameCup(cup);
+    else autoTournaments.delete(tid);
+  } else if (shouldBroadcast) {
+    broadcastAutoTournamentState(cup);
+  }
+}
+
+function startAutoTournamentVoting(cup) {
+  cup.status = 'voting';
+  cup.lobbyStartsAt = 0;
+  cup.voteEndsAt = Date.now() + 6000; // Mandatory 6-second rule voting
+  broadcastAutoTournamentState(cup);
+}
+
+function simulateCpuScore() {
+  const s0 = Math.floor(Math.random() * 4);
+  let s1 = Math.floor(Math.random() * 4);
+  if (s0 === s1) s1 = s0 + 1;
+  return { s0, s1, rs: [{ r: 1, s0, s1 }] };
+}
+
+function spawnAutoMatchSubRoom(cup, m) {
+  const code = 'AT' + generateRoomCode().slice(0, 3);
+  const now = Date.now();
+  const aHuman = m.a.isHuman && m.a.pid && cup.players.get(m.a.pid);
+  const bHuman = m.b.isHuman && m.b.pid && cup.players.get(m.b.pid);
+  const hostPlayer = aHuman || bHuman;
+  if (!hostPlayer || !hostPlayer.socket || hostPlayer.socket.destroyed) return null;
+
+  const guestPlayer = (hostPlayer === aHuman && bHuman && bHuman.socket && !bHuman.socket.destroyed) ? bHuman : null;
+  const hostSock = hostPlayer.socket;
+  cleanupClient(hostSock);
+
+  const cfg = normalizeCfg({
+    p1: cup.p1,
+    p2: cup.p2,
+    pi: 0,
+    rd: cup.rounds,
+    tc: 'closest',
+    ep: false,
+    me: cup.me,
+    tn: 'off',
+    rg: cup.rg
+  });
+
+  const room = {
+    code,
+    host: hostSock,
+    guests: new Map(),
+    players: new Map(),
+    pendingJoins: new Map(),
+    spectators: new Set(),
+    hostName: hostPlayer.name,
+    isPublic: false,
+    privMode: 'auto',
+    cfg,
+    cfgLabel: `${formatCfgLabel(cfg)} TORNEO`,
+    inMatch: true,
+    autoTid: cup.tid,
+    autoMatchId: m.id,
+    createdAt: now,
+    expiresAt: now + ROOM_TTL_MS
+  };
+  room.players.set('host', {
+    id: 'host',
+    name: hostPlayer.name,
+    team: 0,
+    slot: 0,
+    look: hostPlayer.look || null,
+    isHost: true
+  });
+  hostSock._roomCode = code;
+  hostSock._role = 'host';
+  hostSock._peerId = 'host';
+  hostSock._playerName = hostPlayer.name;
+  hostSock._inMatch = true;
+
+  if (guestPlayer && guestPlayer.socket) {
+    cleanupClient(guestPlayer.socket);
+    const gid = 'g_' + crypto.randomBytes(4).toString('hex');
+    room.guests.set(gid, guestPlayer.socket);
+    room.players.set(gid, {
+      id: gid,
+      name: guestPlayer.name,
+      team: 1,
+      slot: 0,
+      look: guestPlayer.look || null,
+      isHost: false
+    });
+    guestPlayer.socket._roomCode = code;
+    guestPlayer.socket._role = 'guest';
+    guestPlayer.socket._peerId = gid;
+    guestPlayer.socket._playerName = guestPlayer.name;
+    guestPlayer.socket._inMatch = true;
+  }
+
+  rooms.set(code, room);
+  m.roomCode = code;
+  const roster = getPlayersRoster(room);
+
+  sendWs(hostSock, {
+    type: 'auto_match_start',
+    tid: cup.tid,
+    matchId: m.id,
+    phaseTitle: cup.phaseTitle,
+    code,
+    role: 'host',
+    myTeam: 0,
+    mySlot: 0,
+    cfg,
+    players: roster,
+    aFlag: hostPlayer.club,
+    bFlag: (guestPlayer ? guestPlayer.club : m.b.club),
+    oppName: guestPlayer ? guestPlayer.name : m.b.name
+  });
+  if (guestPlayer && guestPlayer.socket) {
+    sendWs(guestPlayer.socket, {
+      type: 'auto_match_start',
+      tid: cup.tid,
+      matchId: m.id,
+      phaseTitle: cup.phaseTitle,
+      code,
+      role: 'guest',
+      myTeam: 1,
+      mySlot: 0,
+      cfg,
+      players: roster,
+      aFlag: hostPlayer.club,
+      bFlag: guestPlayer.club,
+      oppName: hostPlayer.name
+    });
+  }
+  return room;
+}
+
+function buildAutoRoundMatches(cup, contenders, phase, title) {
+  cup.phase = phase;
+  cup.phaseTitle = title;
+  cup.bracket = [];
+  cup.byes = [];
+
+  let activePool = contenders.slice();
+  if (activePool.length === 6 && phase === 'playin') {
+    cup.byes = [activePool.shift(), activePool.shift()];
+  }
+  for (let i = 0; i + 1 < activePool.length; i += 2) {
+    const a = activePool[i];
+    const b = activePool[i + 1];
+    const mId = `${phase}_${i / 2}`;
+    const isCpuOnly = !a.isHuman && !b.isHuman;
+    if (isCpuOnly) {
+      const sim = simulateCpuScore();
+      const win = sim.s0 >= sim.s1 ? a : b;
+      const lose = win === a ? b : a;
+      cup.eliminated.push({ name: lose.name, flag: lose.club, phase: title });
+      cup.bracket.push({ id: mId, a, b, sa: sim.s0, sb: sim.s1, rs: sim.rs, winner: win, status: 'done', roomCode: null, isCpuOnly: true });
+    } else {
+      const m = { id: mId, a, b, sa: null, sb: null, rs: [], winner: null, status: 'playing', roomCode: null, isCpuOnly: false };
+      cup.bracket.push(m);
+      spawnAutoMatchSubRoom(cup, m);
+    }
+  }
+  cup.status = 'playing';
+  broadcastAutoTournamentState(cup);
+  checkAutoTournamentPhaseComplete(cup);
+}
+
+function launchAutoTournamentFromVoting(cup) {
+  // Tally 6s votes for matchEnd rule
+  if (cup.votes.size > 0) {
+    const counts = {};
+    let bestMe = cup.me;
+    let bestCnt = -1;
+    for (const v of cup.votes.values()) {
+      counts[v] = (counts[v] || 0) + 1;
+      if (counts[v] > bestCnt) { bestCnt = counts[v]; bestMe = v; }
+    }
+    cup.me = bestMe;
+  }
+
+  const humans = Array.from(cup.players.values()).map((p) => {
+    p.alive = true;
+    return { pid: p.pid, name: p.name, club: p.club || 'ARGENTINA', isHuman: true };
+  });
+  const dyn = computeDynamicPhaseLabel(humans.length, cup.targetSize);
+  const usedNations = new Set(humans.map((h) => h.club));
+  const cpuNations = AUTO_CUP_NATIONS.filter((n) => !usedNations.has(n));
+  let cpuIdx = 0;
+  const slots = humans.slice();
+  while (slots.length < dyn.size) {
+    const nation = cpuNations[cpuIdx % cpuNations.length] || `CPU-${cpuIdx + 1}`;
+    cpuIdx++;
+    slots.push({ pid: null, name: nation, club: nation, isHuman: false });
+  }
+  // Shuffle deterministically-fair so humans are spread out cleanly
+  for (let i = slots.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    const tmp = slots[i];
+    slots[i] = slots[j];
+    slots[j] = tmp;
+  }
+  cup.eliminated = [];
+  cup.champion = '';
+  buildAutoRoundMatches(cup, slots, dyn.phase, dyn.title);
+}
+
+function resolveAutoTournamentMatch(cup, matchId, s0, s1, rs, reporterSocket) {
+  const m = cup.bracket.find((x) => x.id === matchId);
+  if (!m || m.status === 'done') return;
+  const finalS0 = s0 === s1 ? s0 + 1 : s0;
+  const finalS1 = s1;
+  m.sa = finalS0;
+  m.sb = finalS1;
+  m.rs = Array.isArray(rs) && rs.length ? rs : [{ r: 1, s0: finalS0, s1: finalS1 }];
+  m.winner = finalS0 > finalS1 ? m.a : m.b;
+  const loser = m.winner === m.a ? m.b : m.a;
+  m.status = 'done';
+
+  if (loser && loser.pid && cup.players.has(loser.pid)) {
+    cup.players.get(loser.pid).alive = false;
+  }
+  cup.eliminated.push({ name: loser.name, flag: loser.club, phase: cup.phaseTitle });
+
+  // Clean up match sub-room cleanly and pull players back to tournament waiting hub!
+  if (m.roomCode && rooms.has(m.roomCode)) {
+    const r = rooms.get(m.roomCode);
+    const participants = [r.host, ...Array.from(r.guests.values()), ...(r.spectators ? Array.from(r.spectators) : [])];
+    for (const sock of participants) {
+      if (sock && !sock.destroyed && sock.writable) {
+        sock._roomCode = null;
+        sock._role = null;
+        sock._peerId = null;
+        sock._spectatingCode = null;
+        sock._inMatch = false;
+        sendWs(sock, { type: 'auto_match_finished', tid: cup.tid, matchId: m.id, winnerName: m.winner.name });
+      }
+    }
+    rooms.delete(m.roomCode);
+    m.roomCode = null;
+  }
+
+  broadcastAutoTournamentState(cup);
+  checkAutoTournamentPhaseComplete(cup);
+}
+
+function checkAutoTournamentPhaseComplete(cup) {
+  if (cup.status !== 'playing') return;
+  if (cup.bracket.some((m) => m.status !== 'done')) return;
+
+  const winners = [...(cup.byes || []), ...cup.bracket.map((m) => m.winner).filter(Boolean)];
+  if (winners.length <= 1) {
+    cup.status = 'champion';
+    cup.champion = winners[0] ? winners[0].name : cup.ownerName;
+    cup.championAt = Date.now();
+    broadcastAutoTournamentState(cup);
+    broadcastAutoTournamentsList();
+    return;
+  }
+  cup.status = 'between';
+  cup.betweenEndsAt = Date.now() + 5000;
+  broadcastAutoTournamentState(cup);
+}
+
+setInterval(() => {
+  const now = Date.now();
+  for (const cup of autoTournaments.values()) {
+    if (cup.status === 'lobby' && cup.lobbyStartsAt > 0 && now >= cup.lobbyStartsAt) {
+      if (cup.players.size >= 1) startAutoTournamentVoting(cup);
+      else cup.lobbyStartsAt = 0;
+    } else if (cup.status === 'voting' && now >= cup.voteEndsAt) {
+      launchAutoTournamentFromVoting(cup);
+      broadcastAutoTournamentsList();
+    } else if (cup.status === 'between' && now >= cup.betweenEndsAt) {
+      const nextContenders = [...(cup.byes || []), ...cup.bracket.map((m) => m.winner).filter(Boolean)];
+      let nextPhase = 'final';
+      let nextTitle = 'GRAN FINAL';
+      if (nextContenders.length > 8) { nextPhase = 'r16'; nextTitle = 'OCTAVOS DE FINAL'; }
+      else if (nextContenders.length > 4) { nextPhase = 'qf'; nextTitle = 'CUARTOS DE FINAL'; }
+      else if (nextContenders.length > 2) { nextPhase = 'sf'; nextTitle = 'SEMIFINALES'; }
+      buildAutoRoundMatches(cup, nextContenders, nextPhase, nextTitle);
+    } else if (cup.status === 'champion' && cup.isGameHosted && now - cup.championAt > 18000) {
+      resetStandingGameCup(cup);
+      broadcastAutoTournamentsList();
+    }
+  }
+}, 500);
 
 function getLocalIP() {
   const nets = os.networkInterfaces();
