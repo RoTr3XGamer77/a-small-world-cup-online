@@ -2911,6 +2911,19 @@
     const sPt = clientToScreen(xy.x, xy.y);
     const pt = { x: 350 + (sPt.x - sPt.lw / 2), y: 200 + (sPt.y - sPt.lh / 2) };
 
+    if (state.teamDrawAnim && performance.now() < state.teamDrawAnim.until) {
+      const lwD = (rt && rt.O) ? rt.O : 700;
+      const lhD = (rt && rt.N) ? rt.N : 400;
+      const normD = { x: sPt.x * (700 / lwD), y: sPt.y * (400 / lhD) };
+      e.stopImmediatePropagation();
+      e.stopPropagation();
+      e.preventDefault();
+      if (shouldFireMenuTap(e, pt)) {
+        handleTeamDrawTap(normD);
+      }
+      return true;
+    }
+
     if (state.tournament && state.tournament.overlayOpen) {
       const lwT = (rt && rt.O) ? rt.O : 700;
       const lhT = (rt && rt.N) ? rt.N : 400;
@@ -3139,15 +3152,19 @@
           resetMatchRuntimeCounters();
           if (wantTour && state.tournamentIdx <= 0) state.tournamentIdx = 1;
           const offTour = wantTour ? initTournamentState(baseM) : null;
-          if (!offTour) state.tournament = null;
-          goToLayout('partita');
-          if (offTour) {
+          if (!offTour) {
+            state.tournament = null;
+            goToLayout('partita');
+            triggerMatchIntroBanner();
+            showInGameToast(`⚽ RONDA NÚMERO 1${state.roundsTarget > 1 ? ' DE ' + state.roundsTarget : ''} CARGADA`, 2200);
+          } else {
+            // Stay on titolo: Country Select (J1, then J2 if 2P) -> Random Group Spin -> Group Table Showcase -> Launch Match!
+            offTour.preStart = true;
+            offTour.status = 'pick';
+            offTour.overlayOpen = false;
             state.tourGroupViewIdx = -1;
             state.tourShowElim = false;
             startTeamDrawAnim(offTour);
-          } else {
-            triggerMatchIntroBanner();
-            showInGameToast(`⚽ RONDA NÚMERO 1${state.roundsTarget > 1 ? ' DE ' + state.roundsTarget : ''} CARGADA`, 2200);
           }
         }
       }
@@ -3284,45 +3301,9 @@
       e.stopImmediatePropagation();
       e.stopPropagation();
       e.preventDefault();
-      const td = state.teamDrawAnim;
       if (state.mode !== 'online') {
-        if (td.stage === 'pick') {
-          const normD = { x: sPt.x * (700 / (sPt.lw || 700)), y: sPt.y * (400 / (sPt.lh || 400)) };
-          // Click on 7x2 flag cards (bx=26+col*94, by=58+row*92, w=86, h=80) -> select nation!
-          let pickedFlag = -1;
-          for (let fi = 0; fi < NATIVE_FLAGS.length; fi++) {
-            const col = fi % 7, row = Math.floor(fi / 7);
-            const bx = 26 + col * 94, by = 58 + row * 92;
-            if (normD.x >= bx && normD.x <= bx + 86 && normD.y >= by && normD.y <= by + 80) {
-              pickedFlag = fi;
-              break;
-            }
-          }
-          if (pickedFlag !== -1) {
-            applyLocalCountrySelection(td.pickWho || 1, pickedFlag);
-            if (td.is2p && td.pickWho !== 2) {
-              td.pickWho = 2;
-              td.until = performance.now() + 6500;
-              showInGameToast(`🏳️ J1: ${NATIVE_FLAGS[pickedFlag].name} · AHORA ELIGE J2`, 1800);
-            } else {
-              // Start random Group Draw spin!
-              td.stage = 'spin';
-              td.startedAt = performance.now();
-              td.until = performance.now() + 1400;
-              playGameSound('drum-roll', -4);
-            }
-            return;
-          }
-          // Clicking Confirm button (x: 130..570, y: 344..384) -> jump into group spin; tapping outside skips all!
-          if (normD.y >= 336 && normD.y <= 384 && normD.x >= 130 && normD.x <= 570) {
-            td.stage = 'spin';
-            td.startedAt = performance.now();
-            td.until = performance.now() + 1200;
-            playGameSound('drum-roll', -4);
-            return;
-          }
-        }
-        finishTeamDrawAnim();
+        const normD = { x: sPt.x * (700 / (sPt.lw || 700)), y: sPt.y * (400 / (sPt.lh || 400)) };
+        handleTeamDrawTap(normD);
       }
       return;
     }
@@ -4227,6 +4208,7 @@
     const teams = new Array(totalTeams).fill('');
     // Randomize WHICH group (A, B, C, D...) players drop into! (keep P1 in Top Half even groups & P2 in Opposite half odd groups when 2P)
     let p1Seat = 0;
+    let p2Seat = 1;
     if (tp.groups > 0) {
       const evenGroups = [];
       const allGroups = [];
@@ -4242,14 +4224,17 @@
       if (is2pLocal) {
         const oddGroups = allGroups.filter((g) => g % 2 === 1);
         const p2GroupPick = oddGroups.length ? oddGroups[Math.floor(Math.random() * oddGroups.length)] : Math.min(tp.groups - 1, 1);
-        teams[p2GroupPick * 4] = p2Club;
+        p2Seat = p2GroupPick * 4;
+        teams[p2Seat] = p2Club;
       } else if (redClub) {
-        teams[p1Seat + 1] = redClub;
+        p2Seat = p1Seat + 1;
+        teams[p2Seat] = redClub;
       }
     } else {
       teams[0] = p1Club;
       if (is2pLocal) {
-        teams[Math.floor(totalTeams / 2)] = p2Club;
+        p2Seat = Math.floor(totalTeams / 2);
+        teams[p2Seat] = p2Club;
       } else if (redClub) {
         teams[1] = redClub;
       }
@@ -4269,6 +4254,7 @@
     if (redClub) teamFlags[String(redClub).toUpperCase()] = resolveFlagIdxForName(p2Nation);
 
     const assignedGrpIdx = tp.groups > 0 ? Math.floor(p1Seat / 4) : 0;
+    const assignedP2GrpIdx = tp.groups > 0 ? Math.floor(p2Seat / 4) : 0;
     const t = {
       active: true,
       isOffline,
@@ -4284,6 +4270,7 @@
       p2FlagIdx,
       teamFlags,
       assignedGroupLetter: tp.groups > 0 ? String.fromCharCode(65 + assignedGrpIdx) : '',
+      p2GroupLetter: (tp.groups > 0 && is2pLocal) ? String.fromCharCode(65 + assignedP2GrpIdx) : '',
       p1Alive: true,
       p2Alive: is2pLocal,
       activeTurn: 'p1', // 'p1' | 'p2' | 'final_h2h'
@@ -4320,7 +4307,8 @@
           rows: gTeams.map((name) => ({ name, pj: 0, pg: 0, pe: 0, pp: 0, gf: 0, gc: 0, pts: 0 }))
         });
       }
-      t.oppName = t.groups[0].rows[1].name;
+      const myGrpInit = t.groups[assignedGrpIdx] || t.groups[0];
+      t.oppName = (myGrpInit && myGrpInit.rows[1] && myGrpInit.rows[1].name) || t.oppName;
     } else {
       for (let i = 0; i < teams.length; i += 2) {
         t.bracket.push({ a: teams[i], b: teams[i + 1], sa: null, sb: null, winner: null });
@@ -4926,6 +4914,11 @@
         t.p2Nation = fObj.name;
         t.p2FlagIdx = flagIdx;
         t.teamFlags[String(t.p2Club).toUpperCase()] = flagIdx;
+        if (state.teamDrawAnim) {
+          state.teamDrawAnim.p2FlagIdx = flagIdx;
+          state.teamDrawAnim.p2Nation = fObj.name;
+          state.teamDrawAnim.finalSlot = flagIdx % NATIVE_FLAGS.length;
+        }
       } else {
         t.p1Nation = fObj.name;
         t.p1FlagIdx = flagIdx;
@@ -4944,6 +4937,7 @@
     const now = performance.now();
     const myFlag = typeof t.p1FlagIdx === 'number' ? t.p1FlagIdx : resolveFlagIdxForName(t.p1Nation || t.myClub, t);
     const oppFlag = resolveFlagIdxForName(t.oppName, t);
+    const p2Flag = typeof t.p2FlagIdx === 'number' ? t.p2FlagIdx : 1;
     const steps = [];
     for (let i = 0; i < 16; i++) {
       steps.push(Math.floor(Math.random() * NATIVE_FLAGS.length));
@@ -4952,18 +4946,24 @@
     const isOfflinePick = Boolean(t.isOffline && t.isOffline === true);
     state.teamDrawAnim = {
       startedAt: now,
-      until: now + (isOfflinePick ? 2600 : 1650),
+      until: now + (isOfflinePick ? 3600000 : 1650),
       stage: isOfflinePick ? 'pick' : 'spin',
       pickWho: 1,
+      p1Picked: false,
+      p2Picked: false,
       steps,
       finalSlot: myFlag % NATIVE_FLAGS.length,
       p1FlagIdx: myFlag,
+      p2FlagIdx: p2Flag,
       oppFlagIdx: oppFlag,
       assignedGroupLetter: t.assignedGroupLetter || '',
+      p2GroupLetter: t.p2GroupLetter || '',
       cupName: t.cupName || 'COPA MUNDIAL',
       myClub: t.myClub,
+      p2Club: t.p2Club || (state.p2Name || 'J2'),
       oppName: t.oppName,
       myNation: t.p1Nation || NATIVE_FLAGS[myFlag % NATIVE_FLAGS.length].name,
+      p2Nation: t.p2Nation || NATIVE_FLAGS[p2Flag % NATIVE_FLAGS.length].name,
       oppNation: t.oppName,
       is2p: Boolean(t.is2p),
       drumPlayed: false,
@@ -4983,12 +4983,89 @@
       state.teamDrawAnim.thudPlayed = true;
     }
     state.teamDrawAnim = null;
+    const t = state.tournament;
+    if (t && t.active && t.isOffline && t.preStart) {
+      t.preStart = false;
+      t.status = 'between';
+      t.overlayOpen = true;
+      t.autoNextAt = 0;
+      state.tourGroupViewIdx = -1;
+      state.tourShowElim = false;
+      return;
+    }
     const rt = ensureRuntime();
     if (rt && rt.ja && rt.ja.name === 'partita') {
       rt.Je = 1;
       state._slowMoStartedAt = 0;
     }
     triggerMatchIntroBanner();
+  }
+
+  function handleTeamDrawTap(normD) {
+    const td = state.teamDrawAnim;
+    if (!td) return;
+    if (state.mode === 'online' && !(state.tournament && state.tournament.isOffline)) return;
+    if (td.stage === 'pick') {
+      if (normD.x >= 560 && normD.x <= 690 && normD.y >= 10 && normD.y <= 42) {
+        state.teamDrawAnim = null;
+        state.tournament = null;
+        return;
+      }
+      let pickedFlag = -1;
+      for (let fi = 0; fi < NATIVE_FLAGS.length; fi++) {
+        const col = fi % 7, row = Math.floor(fi / 7);
+        const bx = 26 + col * 94, by = 58 + row * 92;
+        if (normD.x >= bx && normD.x <= bx + 86 && normD.y >= by && normD.y <= by + 80) {
+          pickedFlag = fi;
+          break;
+        }
+      }
+      if (pickedFlag !== -1) {
+        const curWho = td.pickWho || 1;
+        applyLocalCountrySelection(curWho, pickedFlag);
+        playGameSound('171697__nenadsimic__menu-selection-click', -2);
+        if (td.is2p && curWho === 1) {
+          td.p1Picked = true;
+          td.pickWho = 2;
+          td.finalSlot = td.p2FlagIdx % NATIVE_FLAGS.length;
+          showInGameToast(`🏳️ J1: ${NATIVE_FLAGS[pickedFlag].name} · AHORA ELIGE J2`, 1800);
+        } else {
+          if (curWho === 2) td.p2Picked = true;
+          else td.p1Picked = true;
+          td.stage = 'spin';
+          td.startedAt = performance.now();
+          td.until = performance.now() + 1450;
+          playGameSound('drum-roll', -4);
+        }
+        return;
+      }
+      if (normD.y >= 336 && normD.y <= 386 && normD.x >= 130 && normD.x <= 570) {
+        const curWho = td.pickWho || 1;
+        if (td.is2p && curWho === 1) {
+          applyLocalCountrySelection(1, td.p1FlagIdx % NATIVE_FLAGS.length);
+          td.p1Picked = true;
+          td.pickWho = 2;
+          td.finalSlot = td.p2FlagIdx % NATIVE_FLAGS.length;
+          playGameSound('171697__nenadsimic__menu-selection-click', -2);
+          showInGameToast(`🏳️ J1 LISTO · AHORA ELIGE J2`, 1800);
+        } else {
+          if (curWho === 2) {
+            applyLocalCountrySelection(2, td.p2FlagIdx % NATIVE_FLAGS.length);
+            td.p2Picked = true;
+          } else {
+            applyLocalCountrySelection(1, td.p1FlagIdx % NATIVE_FLAGS.length);
+            td.p1Picked = true;
+          }
+          td.stage = 'spin';
+          td.startedAt = performance.now();
+          td.until = performance.now() + 1400;
+          playGameSound('drum-roll', -4);
+        }
+        return;
+      }
+      return;
+    }
+    finishTeamDrawAnim();
   }
 
   function hostLaunchNextTournamentMatch() {
@@ -5358,7 +5435,7 @@
       case 'join_request':
         state.pendingJoinRequests = Array.isArray(msg.pending) ? msg.pending : [{ id: msg.peerId, name: msg.name, look: msg.look }];
         showInGameToast(`🔔 Solicitud de entrada: ${msg.name}`, 2500);
-        playGameSound('click', -4);
+        playGameSound('171697__nenadsimic__menu-selection-click', -4);
         break;
 
       case 'join_pending_list':
@@ -5467,6 +5544,9 @@
         resetMatchRuntimeCounters();
         state.startingMatchUntil = performance.now() + 1500;
         state.snapBuffer.length = 0;
+        if (!Array.isArray(msg.players) || msg.players.length <= 1) {
+          state.slotLooks['1_0'] = Object.assign({}, state.slotLooks['1_0'] || {}, { name: msg.oppName || 'CPU' });
+        }
         sendMyLook();
         closeLobby();
         goToLayout('partita');
@@ -7590,6 +7670,123 @@
     octx.restore();
   }
 
+  function renderTeamDrawOverlay(rt, now) {
+    const td = state.teamDrawAnim;
+    if (!td || now >= td.until) return;
+    const lwD = overlay.width || 700;
+    const lhD = overlay.height || 400;
+    const isPick = td.stage === 'pick';
+    const elapsedD = Math.max(0, now - td.startedAt);
+    const durD = Math.max(800, td.until - td.startedAt);
+    const locked = !isPick && elapsedD >= durD * 0.68;
+    if (locked && !td.thudPlayed) {
+      playGameSound('thud1', -2);
+      td.thudPlayed = true;
+    }
+    octx.save();
+    octx.scale(lwD / 700, lhD / 400);
+    octx.imageSmoothingEnabled = false;
+    if (previewImgs.selecaoBack && previewImgs.selecaoBack.complete && previewImgs.selecaoBack.naturalWidth) {
+      octx.drawImage(previewImgs.selecaoBack, 0, 0, 700, 400);
+    }
+    octx.fillStyle = 'rgba(4, 14, 10, 0.68)';
+    octx.fillRect(0, 0, 700, 400);
+    const p1Lbl = (state.playerName || 'j1').slice(0, 10);
+    const p2Lbl = (state.p2Name || 'j2').slice(0, 10);
+    const titleHdr = isPick
+      ? (td.is2p ? `paso ${td.pickWho === 2 ? '2/2' : '1/2'} · elige pais: ${td.pickWho === 2 ? p2Lbl : p1Lbl}` : `${td.cupName} · elige tu pais`)
+      : `${td.cupName} · sorteo de grupos`;
+    drawGamePixelText(titleHdr, isPick ? 305 : 350, 18, 0.64, 'center', td.pickWho === 2 && isPick ? '#fca5a5' : '#facc15');
+    if (isPick) {
+      octx.fillStyle = 'rgba(127, 29, 29, 0.86)';
+      octx.fillRect(572, 12, 110, 26);
+      octx.strokeStyle = '#f87171';
+      octx.lineWidth = 2;
+      octx.strokeRect(572, 12, 110, 26);
+      drawGamePixelText('salir', 627, 19, 0.44, 'center', '#ffffff');
+    }
+
+    // Exact 7x2 native selecao_block + selecao_flag grid!
+    const spinProgress = isPick ? 0 : Math.min(1, elapsedD / (durD * 0.68));
+    const easeStep = Math.floor(Math.pow(spinProgress, 0.65) * (td.steps.length - 1));
+    const activeSlot = isPick ? td.finalSlot : (locked ? td.finalSlot : td.steps[easeStep]);
+    for (let fi = 0; fi < NATIVE_FLAGS.length; fi++) {
+      const col = fi % 7;
+      const row = Math.floor(fi / 7);
+      const bx = 26 + col * 94;
+      const by = 58 + row * 92;
+      if (previewImgs.selecaoBlock && previewImgs.selecaoBlock.complete && previewImgs.selecaoBlock.naturalWidth) {
+        octx.drawImage(previewImgs.selecaoBlock, bx, by, 86, 80);
+      } else {
+        octx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+        octx.fillRect(bx, by, 86, 80);
+      }
+      drawTeamFlag(NATIVE_FLAGS[fi].name, bx + 11, by + 11, 64, 40, fi, null);
+      drawGamePixelText(NATIVE_FLAGS[fi].code, bx + 43, by + 57, 0.42, 'center', fi === activeSlot ? '#fde047' : '#e2e8f0');
+      if (fi === activeSlot) {
+        if (previewImgs.selecaoSel && previewImgs.selecaoSel.complete && previewImgs.selecaoSel.naturalWidth) {
+          octx.drawImage(previewImgs.selecaoSel, bx - 2, by - 2, 90, 84);
+        } else {
+          octx.strokeStyle = '#facc15';
+          octx.lineWidth = 3;
+          octx.strokeRect(bx, by, 86, 80);
+        }
+      }
+    }
+
+    // Bottom Matchup / 2P Country Selection / Random Group Reveal Box
+    octx.fillStyle = locked ? 'rgba(20, 83, 45, 0.94)' : 'rgba(10, 24, 20, 0.92)';
+    octx.fillRect(90, 260, 520, 122);
+    octx.strokeStyle = locked ? '#fde047' : '#38bdf8';
+    octx.lineWidth = 3;
+    octx.strokeRect(90, 260, 520, 122);
+    const grpLetters = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'];
+    const spinGrp = td.assignedGroupLetter
+      ? (locked ? td.assignedGroupLetter : grpLetters[Math.floor(now / 90) % 4])
+      : '';
+    const spinGrp2 = td.p2GroupLetter
+      ? (locked ? td.p2GroupLetter : grpLetters[(Math.floor(now / 90) + 1) % 4])
+      : '';
+
+    if (td.is2p) {
+      const boxHead2p = isPick
+        ? (td.pickWho === 2 ? `j1: ${td.myNation.slice(0, 9)} · toca bandera para j2` : `toca bandera para j1 (${p1Lbl})`)
+        : (locked
+          ? `¡grupos sorteados! j1 grp ${spinGrp || 'A'} · j2 grp ${spinGrp2 || 'B'}`
+          : `sorteando grupos: g.${spinGrp || 'A'} y g.${spinGrp2 || 'B'}...`);
+      drawGamePixelText(boxHead2p, 350, 268, 0.46, 'center', '#fde047');
+      drawTeamFlag(td.myClub, 126, 294, 58, 36, td.p1FlagIdx, null);
+      drawGamePixelText(`${p1Lbl.slice(0, 9)}: ${td.myNation.slice(0, 8)}`, 192, 304, 0.42, 'left', td.pickWho === 1 && isPick ? '#38bdf8' : '#86efac');
+      drawGamePixelText('vs', 350, 304, 0.46, 'center', '#facc15');
+      drawTeamFlag(td.p2Club, 516, 294, 58, 36, td.p2FlagIdx, null);
+      drawGamePixelText(`${p2Lbl.slice(0, 9)}: ${td.p2Nation.slice(0, 8)}`, 508, 304, 0.42, 'right', td.pickWho === 2 && isPick ? '#fde047' : '#fca5a5');
+    } else {
+      const boxHead = isPick
+        ? `toca una bandera o confirma (${td.myNation})`
+        : (locked
+          ? (spinGrp ? `¡grupo ${spinGrp} sorteado!` : '¡sorteo listo!')
+          : (spinGrp ? `sorteando grupo: grupo ${spinGrp}...` : 'sorteando llaves...'));
+      drawGamePixelText(boxHead, 350, 268, 0.50, 'center', '#fde047');
+      drawTeamFlag(td.myClub, 130, 294, 64, 40, isPick ? td.p1FlagIdx : (locked ? td.p1FlagIdx : activeSlot), null);
+      drawGamePixelText(`${td.myClub} (${td.myNation.slice(0, 7)})`, 204, 304, 0.48, 'left', '#93c5fd');
+      drawGamePixelText('vs', 350, 306, 0.50, 'center', '#facc15');
+      drawTeamFlag(td.oppName, 506, 294, 64, 40, td.oppFlagIdx, null);
+      drawGamePixelText(td.oppName, 496, 304, 0.48, 'right', '#f87171');
+    }
+
+    if (isPick) {
+      octx.fillStyle = 'rgba(20, 83, 45, 0.88)';
+      octx.fillRect(170, 344, 360, 28);
+      octx.strokeStyle = '#22c55e';
+      octx.strokeRect(170, 344, 360, 28);
+      const btnLbl = td.is2p && td.pickWho === 1 ? 'confirmar j1 -> elegir j2' : 'confirmar y sortear grupos';
+      drawGamePixelText(btnLbl, 350, 351, 0.43, 'center', '#ffffff');
+    } else {
+      drawGamePixelText(state.mode === 'online' ? 'preparando estadio...' : 'toca para ver grupos', 350, 352, 0.39, 'center', '#cbd5e1');
+    }
+    octx.restore();
+  }
+
   function renderOverlay(now) {
     const rt = ensureRuntime();
     syncOverlayRect();
@@ -7615,10 +7812,19 @@
         state._slowMoStartedAt = 0;
       }
     } else {
-      if (state.teamDrawAnim) state.teamDrawAnim = null;
+      if (rt.ja.name !== 'titolo' && state.teamDrawAnim) state.teamDrawAnim = null;
       if (typeof rt.Je === 'number' && rt.Je !== 1) {
         rt.Je = 1;
         state._slowMoStartedAt = 0;
+      }
+    }
+
+    if (rt.ja.name === 'titolo' && state.teamDrawAnim) {
+      if (now >= state.teamDrawAnim.until) {
+        finishTeamDrawAnim();
+      } else {
+        renderTeamDrawOverlay(rt, now);
+        return;
       }
     }
 
@@ -7714,7 +7920,9 @@
           }
         }
       } else if (t.phase === 'groups' && t.groups && t.groups[0]) {
-        const defaultG = (t.is2p && t.activeTurn === 'p2' && t.groups[1]) ? 1 : 0;
+        const turnClub = (t.is2p && t.activeTurn === 'p2') ? t.p2Club : t.myClub;
+        const foundG = findTeamMatchInGroups(t, turnClub);
+        const defaultG = foundG ? foundG.gIdx : 0;
         const gIdxShow = (state.tourGroupViewIdx >= 0 && state.tourGroupViewIdx < t.groups.length) ? state.tourGroupViewIdx : defaultG;
         const gA = t.groups[gIdxShow];
         const sortedA = sortGroupRows(gA.rows);
@@ -7745,11 +7953,14 @@
           for (let gi = 0; gi < cnt; gi++) {
             const gx = 24 + gi * (308 / cnt);
             const activeG = gi === gIdxShow;
-            octx.fillStyle = activeG ? 'rgba(250, 204, 21, 0.25)' : 'rgba(15, 23, 42, 0.72)';
+            const hasP1 = t.groups[gi].rows.some((rw) => rw.name === t.p1Club);
+            const hasP2 = Boolean(t.is2p && t.groups[gi].rows.some((rw) => rw.name === t.p2Club));
+            octx.fillStyle = activeG ? 'rgba(250, 204, 21, 0.25)' : (hasP1 ? 'rgba(30, 58, 138, 0.55)' : (hasP2 ? 'rgba(127, 29, 29, 0.55)' : 'rgba(15, 23, 42, 0.72)'));
             octx.fillRect(gx, 254, pw, 26);
-            octx.strokeStyle = activeG ? '#facc15' : 'rgba(148,163,184,0.35)';
+            octx.strokeStyle = activeG ? '#facc15' : (hasP1 ? '#38bdf8' : (hasP2 ? '#f87171' : 'rgba(148,163,184,0.35)'));
             octx.strokeRect(gx, 254, pw, 26);
-            drawGamePixelText(`g.${t.groups[gi].letter}`, gx + pw / 2, 261, 0.38, 'center', activeG ? '#fde047' : '#cbd5e1');
+            const gBadge = hasP1 ? `1:${t.groups[gi].letter}` : (hasP2 ? `2:${t.groups[gi].letter}` : `g.${t.groups[gi].letter}`);
+            drawGamePixelText(gBadge, gx + pw / 2, 261, 0.36, 'center', activeG ? '#fde047' : (hasP1 ? '#93c5fd' : (hasP2 ? '#fca5a5' : '#cbd5e1')));
           }
         }
         drawGamePixelText(`jornada ${t.matchday} de 3 · ${state.p1Count}v${state.p2Count} · ${getMatchEndPreset().short}`, 26, 294, 0.42, 'left', '#93c5fd');
@@ -7851,6 +8062,15 @@
         drawGamePixelText('eliminado del torneo', 518, 134, 0.58, 'center', '#f87171');
         drawGamePixelText(`fase: ${t.shortTitle}`, 518, 174, 0.48, 'center', '#ffffff');
         drawGamePixelText(`campeon: ${t.champion}`, 518, 214, 0.52, 'center', '#facc15');
+      } else if (t.is2p && t.phase === 'groups' && t.matchday === 1 && Object.keys(t.phasePlayed || {}).length === 0 && t.activeTurn === 'p1') {
+        drawGamePixelText('¡grupos sorteados! · listos 2p', 518, 126, 0.44, 'center', '#fde047');
+        drawTeamFlag(t.p1Club, 384, 150, 44, 28, t.p1FlagIdx, t);
+        drawGamePixelText(`${t.p1Club.slice(0, 10)}`, 436, 152, 0.40, 'left', '#93c5fd');
+        drawGamePixelText(`grupo ${t.assignedGroupLetter || 'A'}`, 436, 168, 0.36, 'left', '#86efac');
+        drawTeamFlag(t.p2Club, 384, 190, 44, 28, t.p2FlagIdx, t);
+        drawGamePixelText(`${(t.p2Club || 'J2').slice(0, 10)}`, 436, 192, 0.40, 'left', '#fca5a5');
+        drawGamePixelText(`grupo ${t.p2GroupLetter || 'B'}`, 436, 208, 0.36, 'left', '#86efac');
+        drawGamePixelText(`1º partido: ${t.myClub.slice(0, 11)} vs ${t.oppName.slice(0, 11)}`, 518, 240, 0.38, 'center', '#fde047');
       } else {
         const turnTitle = t.isFinalShowdown
           ? '¡gran final 1vs1 local!'
@@ -9478,89 +9698,7 @@
 
       // World Cup Country Pick (Offline) & Random Group Draw Roulette Card (ONLY on Match 1!)
       if (state.teamDrawAnim && now < state.teamDrawAnim.until) {
-        const td = state.teamDrawAnim;
-        const lwD = (rt && rt.O) ? rt.O : 700;
-        const lhD = (rt && rt.N) ? rt.N : 400;
-        const isPick = td.stage === 'pick';
-        const elapsedD = Math.max(0, now - td.startedAt);
-        const durD = Math.max(800, td.until - td.startedAt);
-        const locked = !isPick && elapsedD >= durD * 0.68;
-        if (locked && !td.thudPlayed) {
-          playGameSound('thud1', -2);
-          td.thudPlayed = true;
-        }
-        octx.save();
-        octx.scale(lwD / 700, lhD / 400);
-        octx.imageSmoothingEnabled = false;
-        if (previewImgs.selecaoBack && previewImgs.selecaoBack.complete && previewImgs.selecaoBack.naturalWidth) {
-          octx.drawImage(previewImgs.selecaoBack, 0, 0, 700, 400);
-        }
-        octx.fillStyle = 'rgba(4, 14, 10, 0.64)';
-        octx.fillRect(0, 0, 700, 400);
-        const titleHdr = isPick
-          ? (td.is2p ? `elige pais para ${td.pickWho === 2 ? (state.p2Name || 'j2') : (state.playerName || 'j1')}!` : `${td.cupName} · elige tu pais`)
-          : `${td.cupName} · sorteo de grupos`;
-        drawGamePixelText(titleHdr, 350, 18, 0.68, 'center', '#facc15');
-
-        // Exact 7x2 native selecao_block + selecao_flag grid!
-        const spinProgress = isPick ? 0 : Math.min(1, elapsedD / (durD * 0.68));
-        const easeStep = Math.floor(Math.pow(spinProgress, 0.65) * (td.steps.length - 1));
-        const activeSlot = isPick ? td.finalSlot : (locked ? td.finalSlot : td.steps[easeStep]);
-        for (let fi = 0; fi < NATIVE_FLAGS.length; fi++) {
-          const col = fi % 7;
-          const row = Math.floor(fi / 7);
-          const bx = 26 + col * 94;
-          const by = 58 + row * 92;
-          if (previewImgs.selecaoBlock && previewImgs.selecaoBlock.complete && previewImgs.selecaoBlock.naturalWidth) {
-            octx.drawImage(previewImgs.selecaoBlock, bx, by, 86, 80);
-          } else {
-            octx.fillStyle = 'rgba(15, 23, 42, 0.85)';
-            octx.fillRect(bx, by, 86, 80);
-          }
-          drawTeamFlag(NATIVE_FLAGS[fi].name, bx + 11, by + 11, 64, 40, fi, null);
-          drawGamePixelText(NATIVE_FLAGS[fi].code, bx + 43, by + 57, 0.42, 'center', fi === activeSlot ? '#fde047' : '#e2e8f0');
-          if (fi === activeSlot) {
-            if (previewImgs.selecaoSel && previewImgs.selecaoSel.complete && previewImgs.selecaoSel.naturalWidth) {
-              octx.drawImage(previewImgs.selecaoSel, bx - 2, by - 2, 90, 84);
-            } else {
-              octx.strokeStyle = '#facc15';
-              octx.lineWidth = 3;
-              octx.strokeRect(bx, by, 86, 80);
-            }
-          }
-        }
-
-        // Bottom Matchup / Random Group Reveal Box (same game retro card style!)
-        octx.fillStyle = locked ? 'rgba(20, 83, 45, 0.92)' : 'rgba(10, 24, 20, 0.90)';
-        octx.fillRect(90, 260, 520, 118);
-        octx.strokeStyle = locked ? '#fde047' : '#38bdf8';
-        octx.lineWidth = 3;
-        octx.strokeRect(90, 260, 520, 118);
-        const grpLetters = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'];
-        const spinGrp = td.assignedGroupLetter
-          ? (locked ? td.assignedGroupLetter : grpLetters[Math.floor(now / 90) % 4])
-          : '';
-        const boxHead = isPick
-          ? `toca una bandera o confirma (${td.myNation})`
-          : (locked
-            ? (spinGrp ? `¡grupo ${spinGrp} sorteado!` : '¡sorteo listo!')
-            : (spinGrp ? `sorteando grupo: grupo ${spinGrp}...` : 'sorteando llaves...'));
-        drawGamePixelText(boxHead, 350, 270, 0.50, 'center', '#fde047');
-        drawTeamFlag(td.myClub, 130, 296, 64, 40, isPick ? td.p1FlagIdx : (locked ? td.p1FlagIdx : activeSlot), null);
-        drawGamePixelText(`${td.myClub} (${td.myNation.slice(0, 7)})`, 204, 306, 0.48, 'left', '#93c5fd');
-        drawGamePixelText('vs', 350, 308, 0.50, 'center', '#facc15');
-        drawTeamFlag(td.oppName, 506, 296, 64, 40, td.oppFlagIdx, null);
-        drawGamePixelText(td.oppName, 496, 306, 0.48, 'right', '#f87171');
-        if (isPick) {
-          octx.fillStyle = 'rgba(20, 83, 45, 0.88)';
-          octx.fillRect(180, 344, 340, 26);
-          octx.strokeStyle = '#22c55e';
-          octx.strokeRect(180, 344, 340, 26);
-          drawGamePixelText('confirmar pais y sortear grupo', 350, 349, 0.44, 'center', '#ffffff');
-        } else {
-          drawGamePixelText(state.mode === 'online' ? 'preparando estadio...' : 'toca para empezar rapido', 350, 350, 0.39, 'center', '#cbd5e1');
-        }
-        octx.restore();
+        renderTeamDrawOverlay(rt, now);
       }
 
       // Animated Superimposed Phase / Round Intro Banner (ONCE at match/round start, NEVER repeated on goals!)
