@@ -1016,6 +1016,7 @@
       for (let j = prevCounts[tn]; j < t.i.length; j++) {
         const inst = t.i[j];
         inst._swcSpawnSlot = { team: teamIndex, slot: resolvedSlot };
+        inst._swcSpawnUid = inst.uid;
         inst._swcTeam = teamIndex;
         inst._swcSlot = resolvedSlot;
         state.shiftedUids.add(inst.uid);
@@ -2918,6 +2919,7 @@
       e.stopImmediatePropagation();
       e.stopPropagation();
       e.preventDefault();
+      state._swallowMenuReleaseUntil = performance.now() + 480;
       if (shouldFireMenuTap(e, pt)) {
         handleTeamDrawTap(normD);
       }
@@ -2931,6 +2933,7 @@
       e.stopImmediatePropagation();
       e.stopPropagation();
       e.preventDefault();
+      state._swallowMenuReleaseUntil = performance.now() + 480;
       if (shouldFireMenuTap(e, pt)) {
         handleTournamentOverlayClick(normT);
       }
@@ -3125,6 +3128,7 @@
       e.stopImmediatePropagation();
       e.stopPropagation();
       e.preventDefault();
+      state._swallowMenuReleaseUntil = performance.now() + 550;
       if (shouldFireMenuTap(e, pt)) {
         if (state.mode === 'online' || state.menuMode === 'online') {
           state.mode = 'online';
@@ -3177,6 +3181,12 @@
     if (!e.target || e.target.id !== 'c2canvas') return;
     const rt = ensureRuntime();
     if (!rt || !rt.ja) return;
+
+    // Hard preStart guard: NEVER allow entering partita before Country Selection & Group Showcase finish!
+    if (rt.ja.name === 'partita' && state.tournament && state.tournament.active && (state.tournament.preStart || state.tournament.overlayOpen || state.teamDrawAnim && state.teamDrawAnim.stage === 'pick')) {
+      goToLayout('titolo');
+      return;
+    }
 
     // Prevent Construct 2 goal slow-motion (rt.Je < 1) from getting stuck across online rounds
     if (rt.ja.name === 'partita') {
@@ -3433,14 +3443,28 @@
     }
   }
 
+  function swallowTitoloRelease(e) {
+    if (!e.target || e.target.id !== 'c2canvas') return;
+    const rt = ensureRuntime();
+    if (!rt || !rt.ja || rt.ja.name !== 'titolo') return;
+    const now = performance.now();
+    if (state.lobbyOpen || state.teamDrawAnim || (state.tournament && state.tournament.overlayOpen) || (state._swallowMenuReleaseUntil && now < state._swallowMenuReleaseUntil)) {
+      e.stopImmediatePropagation();
+      e.stopPropagation();
+      e.preventDefault();
+    }
+  }
   window.addEventListener('mousedown', handleMenuIntercept, true);
   window.addEventListener('touchstart', handleMenuIntercept, { capture: true, passive: false });
+  window.addEventListener('mouseup', swallowTitoloRelease, true);
+  window.addEventListener('touchend', swallowTitoloRelease, { capture: true, passive: false });
+  window.addEventListener('click', swallowTitoloRelease, true);
   window.addEventListener('pointerdown', handlePointerDown, true);
   window.addEventListener('pointermove', handlePointerMove, true);
   window.addEventListener('pointerup', (e) => {
     const rt = ensureRuntime();
     if (rt && rt.ja && rt.ja.name === 'titolo') {
-      handleMenuIntercept(e);
+      swallowTitoloRelease(e);
     }
     handlePointerUp(e);
   }, true);
@@ -4910,6 +4934,37 @@
     if (who === 2) state.localCountryP2 = flagIdx;
     else state.localCountryP1 = flagIdx;
     if (t && t.active) {
+      // Replace any duplicate CPU slot with the exact same nation name so user never faces a clone of their own flag
+      const usedNow = new Set([t.p1Club, t.p2Club, fObj.name]);
+      if (Array.isArray(t.groups)) {
+        for (const grp of t.groups) {
+          for (const rw of grp.rows) usedNow.add(rw.name);
+        }
+      }
+      const replNation = TOURNAMENT_NATIONS.find((n) => !usedNow.has(n)) || 'TURQUIA';
+      if (Array.isArray(t.groups)) {
+        for (const grp of t.groups) {
+          for (const rw of grp.rows) {
+            if (rw.name === fObj.name && rw.name !== t.p1Club && rw.name !== t.p2Club) {
+              rw.name = replNation;
+              t.teamFlags[String(replNation).toUpperCase()] = resolveFlagIdxForName(replNation);
+              if (t.oppName === fObj.name) t.oppName = replNation;
+            }
+          }
+        }
+      }
+      if (Array.isArray(t.bracket)) {
+        for (const pr of t.bracket) {
+          if (pr.a === fObj.name && pr.a !== t.p1Club && pr.a !== t.p2Club) {
+            pr.a = replNation;
+            if (t.oppName === fObj.name) t.oppName = replNation;
+          }
+          if (pr.b === fObj.name && pr.b !== t.p1Club && pr.b !== t.p2Club) {
+            pr.b = replNation;
+            if (t.oppName === fObj.name) t.oppName = replNation;
+          }
+        }
+      }
       if (who === 2 && t.p2Club) {
         t.p2Nation = fObj.name;
         t.p2FlagIdx = flagIdx;
@@ -4927,6 +4982,7 @@
           state.teamDrawAnim.p1FlagIdx = flagIdx;
           state.teamDrawAnim.finalSlot = flagIdx % NATIVE_FLAGS.length;
           state.teamDrawAnim.myNation = fObj.name;
+          state.teamDrawAnim.oppName = t.oppName;
         }
       }
     }
@@ -6157,6 +6213,12 @@
     const rt = ensureRuntime();
     if (!rt || !rt.ja) return;
 
+    // Hard preStart guard: NEVER allow entering partita before Country Selection & Group Showcase finish!
+    if (rt.ja.name === 'partita' && state.tournament && state.tournament.active && (state.tournament.preStart || state.tournament.overlayOpen || state.teamDrawAnim && state.teamDrawAnim.stage === 'pick')) {
+      goToLayout('titolo');
+      return;
+    }
+
     // Prevent Construct 2 goal slow-motion (rt.Je < 1) from getting stuck across online rounds
     if (rt.ja.name === 'partita') {
       if (typeof rt.Je === 'number' && rt.Je < 0.99) {
@@ -6991,70 +7053,72 @@
     }
   };
 
-  function drawCustomJersey(x, y, q, w, h, styleName, accentColor) {
+  function drawCustomJersey(x, y, q, w, h, styleName, accentColor, targetCtx) {
     if (!styleName || styleName === 'lisa') return;
-    octx.save();
-    octx.translate(x, y);
-    octx.rotate(q || 0);
-    octx.fillStyle = accentColor || 'rgba(255,255,255,0.85)';
-    octx.strokeStyle = accentColor || 'rgba(255,255,255,0.85)';
+    const c = targetCtx || octx;
+    c.save();
+    c.translate(x, y);
+    c.rotate(q || 0);
+    c.fillStyle = accentColor || 'rgba(255,255,255,0.85)';
+    c.strokeStyle = accentColor || 'rgba(255,255,255,0.85)';
     if (styleName === 'franja') {
-      octx.fillRect(-w / 2, -3, w, 6);
+      c.fillRect(-w / 2, -3, w, 6);
     } else if (styleName === 'vertical') {
-      octx.fillRect(-4, -h / 2, 8, h);
+      c.fillRect(-4, -h / 2, 8, h);
     } else if (styleName === 'cruz') {
-      octx.fillRect(-w / 2, -2.5, w, 5);
-      octx.fillRect(-2.5, -h / 2, 5, h);
+      c.fillRect(-w / 2, -2.5, w, 5);
+      c.fillRect(-2.5, -h / 2, 5, h);
     } else if (styleName === 'banda') {
-      octx.beginPath();
-      octx.moveTo(-w / 2, -h / 2); octx.lineTo(-w / 2 + 6, -h / 2);
-      octx.lineTo(w / 2, h / 2); octx.lineTo(w / 2 - 6, h / 2);
-      octx.closePath(); octx.fill();
+      c.beginPath();
+      c.moveTo(-w / 2, -h / 2); c.lineTo(-w / 2 + 6, -h / 2);
+      c.lineTo(w / 2, h / 2); c.lineTo(w / 2 - 6, h / 2);
+      c.closePath(); c.fill();
     } else if (styleName === 'pecho') {
-      octx.fillRect(-w / 2, -h / 2, w, h * 0.45);
+      c.fillRect(-w / 2, -h / 2, w, h * 0.45);
     } else if (styleName === 'estrella') {
-      octx.font = 'bold 12px system-ui, sans-serif';
-      octx.textAlign = 'center'; octx.textBaseline = 'middle';
-      octx.fillText('★', 0, 0);
+      c.font = 'bold 12px system-ui, sans-serif';
+      c.textAlign = 'center'; c.textBaseline = 'middle';
+      c.fillText('★', 0, 0);
     } else if (styleName === 'degradado') {
-      const g = octx.createLinearGradient(0, -h / 2, 0, h / 2);
+      const g = c.createLinearGradient(0, -h / 2, 0, h / 2);
       g.addColorStop(0, 'rgba(255,255,255,0.55)');
       g.addColorStop(1, 'rgba(0,0,0,0.45)');
-      octx.fillStyle = g;
-      octx.fillRect(-w / 2, -h / 2, w, h);
+      c.fillStyle = g;
+      c.fillRect(-w / 2, -h / 2, w, h);
     }
-    octx.restore();
+    c.restore();
   }
 
-  function drawCustomShorts(x, y, q, w, h, styleName, accentColor) {
+  function drawCustomShorts(x, y, q, w, h, styleName, accentColor, targetCtx) {
     if (!styleName || styleName === 'liso') return;
-    octx.save();
-    octx.translate(x, y);
-    octx.rotate(q || 0);
-    octx.fillStyle = accentColor || '#facc15';
+    const c = targetCtx || octx;
+    c.save();
+    c.translate(x, y);
+    c.rotate(q || 0);
+    c.fillStyle = accentColor || '#facc15';
     const sy = h * 0.32;
     const sw = w - 2;
     if (styleName === 'raya') {
-      octx.fillRect(-sw / 2, sy, 3, 6);
-      octx.fillRect(sw / 2 - 3, sy, 3, 6);
+      c.fillRect(-sw / 2, sy, 3, 6);
+      c.fillRect(sw / 2 - 3, sy, 3, 6);
     } else if (styleName === 'doble') {
-      octx.fillRect(-sw / 2, sy + 1, sw, 2);
-      octx.fillRect(-sw / 2, sy + 4, sw, 2);
+      c.fillRect(-sw / 2, sy + 1, sw, 2);
+      c.fillRect(-sw / 2, sy + 4, sw, 2);
     } else if (styleName === 'borde') {
-      octx.fillRect(-sw / 2, sy + 4, sw, 2.5);
+      c.fillRect(-sw / 2, sy + 4, sw, 2.5);
     } else if (styleName === 'rayas') {
-      for (let rx = -sw / 2 + 1; rx < sw / 2 - 1; rx += 4) octx.fillRect(rx, sy, 2, 6);
+      for (let rx = -sw / 2 + 1; rx < sw / 2 - 1; rx += 4) c.fillRect(rx, sy, 2, 6);
     } else if (styleName === 'camo') {
-      octx.fillStyle = 'rgba(34,197,94,0.85)';
-      octx.fillRect(-6, sy, 5, 4); octx.fillRect(2, sy + 2, 5, 4);
+      c.fillStyle = 'rgba(34,197,94,0.85)';
+      c.fillRect(-6, sy, 5, 4); c.fillRect(2, sy + 2, 5, 4);
     } else if (styleName === 'oro') {
-      octx.fillStyle = '#facc15';
-      octx.fillRect(-sw / 2, sy, sw, 6);
+      c.fillStyle = '#facc15';
+      c.fillRect(-sw / 2, sy, sw, 6);
     } else if (styleName === 'neon') {
-      octx.fillStyle = '#22d3ee';
-      octx.fillRect(-sw / 2, sy + 3, sw, 2.5);
+      c.fillStyle = '#22d3ee';
+      c.fillRect(-sw / 2, sy + 3, sw, 2.5);
     }
-    octx.restore();
+    c.restore();
   }
 
   function applyNativeReplaceColor(inst, r, g, b) {
@@ -7066,405 +7130,742 @@
     } catch (_) { }
   }
 
-  function drawCustomHair(x, y, q, styleName) {
+  function drawCustomHair(x, y, q, styleName, targetCtx) {
     if (!styleName || styleName === 'clasico') return;
-    octx.save();
-    octx.translate(x, y);
-    octx.rotate(q || 0);
+    const c = targetCtx || octx;
+    c.save();
+    c.translate(x, y);
+    c.rotate(q || 0);
     // Crisp retro pixel-art hair styles (no giant circles)
     if (styleName === 'cresta') {
-      octx.fillStyle = '#dc2626';
-      octx.fillRect(-2, -15, 4, 8);
-      octx.fillRect(-3, -11, 6, 4);
+      c.fillStyle = '#dc2626';
+      c.fillRect(-2, -15, 4, 8);
+      c.fillRect(-3, -11, 6, 4);
     } else if (styleName === 'coletas') {
-      // Feminine twin-tails
-      octx.fillStyle = '#78350f';
-      octx.fillRect(-9, -10, 18, 4);
-      octx.fillRect(-13, -7, 4, 12);
-      octx.fillRect(9, -7, 4, 12);
-      octx.fillStyle = '#f43f5e';
-      octx.fillRect(-12, -8, 3, 2);
-      octx.fillRect(9, -8, 3, 2);
+      c.fillStyle = '#78350f';
+      c.fillRect(-9, -10, 18, 4);
+      c.fillRect(-13, -7, 4, 12);
+      c.fillRect(9, -7, 4, 12);
+      c.fillStyle = '#f43f5e';
+      c.fillRect(-12, -8, 3, 2);
+      c.fillRect(9, -8, 3, 2);
     } else if (styleName === 'melena') {
-      // Feminine long hair
-      octx.fillStyle = '#92400e';
-      octx.fillRect(-10, -11, 20, 5);
-      octx.fillRect(-11, -7, 4, 17);
-      octx.fillRect(7, -7, 4, 17);
+      c.fillStyle = '#92400e';
+      c.fillRect(-10, -11, 20, 5);
+      c.fillRect(-11, -7, 4, 17);
+      c.fillRect(7, -7, 4, 17);
     } else if (styleName === 'coleta') {
-      // Feminine high ponytail
-      octx.fillStyle = '#451a03';
-      octx.fillRect(-9, -10, 18, 4);
-      octx.fillRect(-13, -11, 5, 4);
-      octx.fillRect(-15, -8, 4, 11);
-      octx.fillStyle = '#facc15';
-      octx.fillRect(-11, -10, 2, 3);
+      c.fillStyle = '#451a03';
+      c.fillRect(-9, -10, 18, 4);
+      c.fillRect(-13, -11, 5, 4);
+      c.fillRect(-15, -8, 4, 11);
+      c.fillStyle = '#facc15';
+      c.fillRect(-11, -10, 2, 3);
     } else if (styleName === 'trenza') {
-      // Feminine braid
-      octx.fillStyle = '#713f12';
-      octx.fillRect(-9, -10, 18, 4);
-      octx.fillRect(-12, -7, 4, 4);
-      octx.fillRect(-13, -3, 4, 4);
-      octx.fillRect(-12, 1, 4, 4);
-      octx.fillRect(-13, 5, 3, 4);
+      c.fillStyle = '#713f12';
+      c.fillRect(-9, -10, 18, 4);
+      c.fillRect(-12, -7, 4, 4);
+      c.fillRect(-13, -3, 4, 4);
+      c.fillRect(-12, 1, 4, 4);
+      c.fillRect(-13, 5, 3, 4);
     } else if (styleName === 'puntas') {
-      octx.fillStyle = '#facc15';
-      octx.fillRect(-8, -10, 16, 4);
-      octx.fillRect(-7, -14, 3, 4);
-      octx.fillRect(-1, -15, 3, 5);
-      octx.fillRect(5, -14, 3, 4);
+      c.fillStyle = '#facc15';
+      c.fillRect(-8, -10, 16, 4);
+      c.fillRect(-7, -14, 3, 4);
+      c.fillRect(-1, -15, 3, 5);
+      c.fillRect(5, -14, 3, 4);
     } else if (styleName === 'moño') {
-      octx.fillStyle = '#312e81';
-      octx.fillRect(-9, -10, 18, 4);
-      octx.fillRect(-4, -15, 8, 5);
-      octx.fillStyle = '#f43f5e';
-      octx.fillRect(-4, -11, 8, 2);
+      c.fillStyle = '#312e81';
+      c.fillRect(-9, -10, 18, 4);
+      c.fillRect(-4, -15, 8, 5);
+      c.fillStyle = '#f43f5e';
+      c.fillRect(-4, -11, 8, 2);
     } else if (styleName === 'retro') {
-      octx.fillStyle = '#451a03';
-      octx.fillRect(-10, -11, 18, 4);
-      octx.fillRect(-11, -8, 4, 5);
+      c.fillStyle = '#451a03';
+      c.fillRect(-10, -11, 18, 4);
+      c.fillRect(-11, -8, 4, 5);
     } else if (styleName === 'rapado') {
-      octx.fillStyle = 'rgba(15,23,42,0.55)';
-      octx.fillRect(-9, -9, 18, 4);
+      c.fillStyle = 'rgba(15,23,42,0.55)';
+      c.fillRect(-9, -9, 18, 4);
     }
-    octx.restore();
+    c.restore();
   }
 
   // Retro Pixel-Art Anime Outfits & Heads aligned authentically to Construct 2 blocky character sprites
-  function drawAnimeBodyRetro(x, y, q, w, h, animeId) {
+  function drawAnimeBodyRetro(x, y, q, w, h, animeId, targetCtx) {
     if (!animeId || animeId === 'none') return;
-    octx.save();
-    octx.translate(x, y);
-    octx.rotate(q || 0);
+    const c = targetCtx || octx;
+    c.save();
+    c.translate(x, y);
+    c.rotate(q || 0);
     if (animeId === 'goku') {
-      // Dark-blue undershirt V-neck + belt sash + kanji chest badge
-      octx.fillStyle = '#1d4ed8';
-      octx.fillRect(-5, -h / 2, 10, 5);
-      octx.fillRect(-w / 2, 2, w, 4);
-      octx.fillStyle = '#f8fafc';
-      octx.fillRect(3, -5, 4, 4);
+      c.fillStyle = '#1d4ed8';
+      c.fillRect(-5, -h / 2, 10, 5);
+      c.fillRect(-w / 2, 2, w, 4);
+      c.fillStyle = '#f8fafc';
+      c.fillRect(3, -5, 4, 4);
     } else if (animeId === 'naruto') {
-      // Black collar/shoulders + center zipper + Konoha swirl on chest
-      octx.fillStyle = '#18181b';
-      octx.fillRect(-w / 2, -h / 2, w, 6);
-      octx.fillStyle = '#f8fafc';
-      octx.fillRect(-1, -h / 2 + 5, 2, h - 8);
-      octx.fillStyle = '#ef4444';
-      octx.fillRect(3, -3, 3, 3);
+      c.fillStyle = '#18181b';
+      c.fillRect(-w / 2, -h / 2, w, 6);
+      c.fillStyle = '#f8fafc';
+      c.fillRect(-1, -h / 2 + 5, 2, h - 8);
+      c.fillStyle = '#ef4444';
+      c.fillRect(3, -3, 3, 3);
     } else if (animeId === 'luffy') {
-      // Open red vest showing chest X-scar + yellow waist sash
-      octx.fillStyle = '#f4c296';
-      octx.fillRect(-4, -h / 2, 8, h - 4);
-      octx.fillStyle = '#991b1b';
-      octx.fillRect(-2, -6, 4, 2);
-      octx.fillRect(-2, -2, 4, 2);
-      octx.fillStyle = '#facc15';
-      octx.fillRect(-w / 2, 2, w, 5);
+      c.fillStyle = '#f4c296';
+      c.fillRect(-4, -h / 2, 8, h - 4);
+      c.fillStyle = '#991b1b';
+      c.fillRect(-2, -6, 4, 2);
+      c.fillRect(-2, -2, 4, 2);
+      c.fillStyle = '#facc15';
+      c.fillRect(-w / 2, 2, w, 5);
     } else if (animeId === 'gojo') {
-      // Sleek high-collar Sorcerer coat + silver button
-      octx.fillStyle = '#1e1b4b';
-      octx.fillRect(-w / 2, -h / 2, w, h - 4);
-      octx.fillStyle = '#0f172a';
-      octx.fillRect(-4, -h / 2 - 2, 8, 5);
-      octx.fillStyle = '#facc15';
-      octx.fillRect(2, -4, 3, 3);
+      c.fillStyle = '#1e1b4b';
+      c.fillRect(-w / 2, -h / 2, w, h - 4);
+      c.fillStyle = '#0f172a';
+      c.fillRect(-4, -h / 2 - 2, 8, 5);
+      c.fillStyle = '#facc15';
+      c.fillRect(2, -4, 3, 3);
     } else if (animeId === 'tanjiro') {
-      // Iconic green & black pixel checkerboard haori over uniform
       for (let gx = -w / 2; gx < w / 2 - 1; gx += 5) {
         for (let gy = -h / 2; gy < h / 2 - 4; gy += 5) {
           const isBlack = ((Math.floor((gx + 15) / 5) + Math.floor((gy + 15) / 5)) % 2) === 0;
-          octx.fillStyle = isBlack ? '#0f172a' : '#16a34a';
-          octx.fillRect(gx, gy, 5, 5);
+          c.fillStyle = isBlack ? '#0f172a' : '#16a34a';
+          c.fillRect(gx, gy, 5, 5);
         }
       }
-      octx.fillStyle = '#f8fafc';
-      octx.fillRect(-w / 2, 3, w, 2);
+      c.fillStyle = '#f8fafc';
+      c.fillRect(-w / 2, 3, w, 2);
     } else if (animeId === 'deku') {
-      // Teal hero suit + black shoulder armor + red belt
-      octx.fillStyle = '#0f172a';
-      octx.fillRect(-w / 2, -h / 2, 4, h - 5);
-      octx.fillRect(w / 2 - 4, -h / 2, 4, h - 5);
-      octx.fillStyle = '#dc2626';
-      octx.fillRect(-w / 2, 2, w, 4);
-      octx.fillStyle = '#4ade80';
-      octx.fillRect(-5, -5, 2, 4);
-      octx.fillRect(4, -7, 2, 4);
+      c.fillStyle = '#0f172a';
+      c.fillRect(-w / 2, -h / 2, 4, h - 5);
+      c.fillRect(w / 2 - 4, -h / 2, 4, h - 5);
+      c.fillStyle = '#dc2626';
+      c.fillRect(-w / 2, 2, w, 4);
+      c.fillStyle = '#4ade80';
+      c.fillRect(-5, -5, 2, 4);
+      c.fillRect(4, -7, 2, 4);
     } else if (animeId === 'saitama') {
-      // Bright yellow hero jumpsuit + shoulder snap buttons + red belt buckle
-      octx.fillStyle = '#f8fafc';
-      octx.fillRect(-w / 2 - 1, -h / 2, 3, h);
-      octx.fillRect(w / 2 - 2, -h / 2, 3, h);
-      octx.fillStyle = '#18181b';
-      octx.fillRect(-2, -h / 2, 4, 4);
-      octx.fillRect(-8, -h / 2 + 2, 3, 2);
-      octx.fillRect(5, -h / 2 + 2, 3, 2);
-      octx.fillStyle = '#dc2626';
-      octx.fillRect(-w / 2, 2, w, 4);
-      octx.fillStyle = '#facc15';
-      octx.fillRect(-2, 2, 4, 4);
+      c.fillStyle = '#f8fafc';
+      c.fillRect(-w / 2 - 1, -h / 2, 3, h);
+      c.fillRect(w / 2 - 2, -h / 2, 3, h);
+      c.fillStyle = '#18181b';
+      c.fillRect(-2, -h / 2, 4, 4);
+      c.fillRect(-8, -h / 2 + 2, 3, 2);
+      c.fillRect(5, -h / 2 + 2, 3, 2);
+      c.fillStyle = '#dc2626';
+      c.fillRect(-w / 2, 2, w, 4);
+      c.fillStyle = '#facc15';
+      c.fillRect(-2, 2, 4, 4);
     } else if (animeId === 'nezuko') {
-      // Dark brown haori lapels over pink kimono + red-white checkered sash + hem trim
-      octx.fillStyle = '#451a03';
-      octx.fillRect(-w / 2, -h / 2, 5, h - 3);
-      octx.fillRect(w / 2 - 5, -h / 2, 5, h - 3);
-      octx.fillStyle = '#dc2626';
-      octx.fillRect(-w / 2 + 3, 1, w - 6, 4);
-      octx.fillStyle = '#f8fafc';
-      octx.fillRect(-w / 2 + 4, 1, 3, 2);
-      octx.fillRect(w / 2 - 7, 3, 3, 2);
-      octx.fillStyle = '#fef08a';
-      octx.fillRect(-3, 2, 6, 2);
+      c.fillStyle = '#451a03';
+      c.fillRect(-w / 2, -h / 2, 5, h - 3);
+      c.fillRect(w / 2 - 5, -h / 2, 5, h - 3);
+      c.fillStyle = '#dc2626';
+      c.fillRect(-w / 2 + 3, 1, w - 6, 4);
+      c.fillStyle = '#f8fafc';
+      c.fillRect(-w / 2 + 4, 1, 3, 2);
+      c.fillRect(w / 2 - 7, 3, 3, 2);
+      c.fillStyle = '#fef08a';
+      c.fillRect(-3, 2, 6, 2);
     } else if (animeId === 'vegeta') {
-      // Saiyan royal battle armor: white breastplate + gold shoulder straps + black suit core
-      octx.fillStyle = '#f8fafc';
-      octx.fillRect(-w / 2 + 1, -h / 2 + 1, w - 2, h - 6);
-      octx.fillStyle = '#facc15';
-      octx.fillRect(-w / 2, -h / 2, 5, 4);
-      octx.fillRect(w / 2 - 5, -h / 2, 5, 4);
-      octx.fillStyle = '#cbd5e1';
-      octx.fillRect(-w / 2 + 2, -3, w - 4, 2);
-      octx.fillStyle = '#78350f';
-      octx.fillRect(-w / 2, 3, w, 3);
+      c.fillStyle = '#f8fafc';
+      c.fillRect(-w / 2 + 1, -h / 2 + 1, w - 2, h - 6);
+      c.fillStyle = '#facc15';
+      c.fillRect(-w / 2, -h / 2, 5, 4);
+      c.fillRect(w / 2 - 5, -h / 2, 5, 4);
+      c.fillStyle = '#cbd5e1';
+      c.fillRect(-w / 2 + 2, -3, w - 4, 2);
+      c.fillStyle = '#78350f';
+      c.fillRect(-w / 2, 3, w, 3);
     } else if (animeId === 'zoro') {
-      // Emerald samurai haori coat + dark green haramaki waist warmer + diagonal sash
-      octx.fillStyle = '#14532d';
-      octx.fillRect(-w / 2, -h / 2, 6, h - 2);
-      octx.fillRect(w / 2 - 6, -h / 2, 6, h - 2);
-      octx.fillStyle = '#dc2626';
-      octx.fillRect(-w / 2, 1, w, 5);
-      octx.fillStyle = '#15803d';
-      octx.fillRect(-w / 2 + 2, 2, w - 4, 3);
-      octx.fillStyle = '#facc15';
-      octx.fillRect(-w / 2 - 2, -1, 3, 3);
+      c.fillStyle = '#14532d';
+      c.fillRect(-w / 2, -h / 2, 6, h - 2);
+      c.fillRect(w / 2 - 6, -h / 2, 6, h - 2);
+      c.fillStyle = '#dc2626';
+      c.fillRect(-w / 2, 1, w, 5);
+      c.fillStyle = '#15803d';
+      c.fillRect(-w / 2 + 2, 2, w - 4, 3);
+      c.fillStyle = '#facc15';
+      c.fillRect(-w / 2 - 2, -1, 3, 3);
     } else if (animeId === 'levi') {
-      // Survey Corps short jacket + white cravat + dark harness straps
-      octx.fillStyle = '#78350f';
-      octx.fillRect(-w / 2, -h / 2, w, h - 6);
-      octx.fillStyle = '#f8fafc';
-      octx.fillRect(-3, -h / 2, 6, 8);
-      octx.fillStyle = '#22c55e';
-      octx.fillRect(-w / 2, -h / 2, w, 2);
-      octx.fillStyle = '#451a03';
-      octx.fillRect(-w / 2, 3, w, 3);
+      c.fillStyle = '#78350f';
+      c.fillRect(-w / 2, -h / 2, w, h - 6);
+      c.fillStyle = '#f8fafc';
+      c.fillRect(-3, -h / 2, 6, 8);
+      c.fillStyle = '#22c55e';
+      c.fillRect(-w / 2, -h / 2, w, 2);
+      c.fillStyle = '#451a03';
+      c.fillRect(-w / 2, 3, w, 3);
     } else if (animeId === 'ichigo') {
-      // Black Shinigami shihakusho + white V-collar + diagonal red beads/sash
-      octx.fillStyle = '#f8fafc';
-      octx.fillRect(-4, -h / 2, 8, 4);
-      octx.fillStyle = '#dc2626';
-      octx.fillRect(-w / 2 + 2, -h / 2 + 3, 4, 4);
-      octx.fillRect(-2, -3, 4, 4);
-      octx.fillRect(2, 2, 4, 4);
-      octx.fillStyle = '#f8fafc';
-      octx.fillRect(-w / 2, 4, w, 2);
+      c.fillStyle = '#f8fafc';
+      c.fillRect(-4, -h / 2, 8, 4);
+      c.fillStyle = '#dc2626';
+      c.fillRect(-w / 2 + 2, -h / 2 + 3, 4, 4);
+      c.fillRect(-2, -3, 4, 4);
+      c.fillRect(2, 2, 4, 4);
+      c.fillStyle = '#f8fafc';
+      c.fillRect(-w / 2, 4, w, 2);
     } else if (animeId === 'sukuna') {
-      // Cream kimono + black collar trim + thick black obi + dark tattoo torso lines
-      octx.fillStyle = '#0f172a';
-      octx.fillRect(-5, -h / 2, 10, 6);
-      octx.fillStyle = '#18181b';
-      octx.fillRect(-w / 2, 1, w, 5);
-      octx.fillStyle = '#334155';
-      octx.fillRect(-w / 2 + 2, -6, 4, 2);
-      octx.fillRect(w / 2 - 6, -6, 4, 2);
+      c.fillStyle = '#0f172a';
+      c.fillRect(-5, -h / 2, 10, 6);
+      c.fillStyle = '#18181b';
+      c.fillRect(-w / 2, 1, w, 5);
+      c.fillStyle = '#334155';
+      c.fillRect(-w / 2 + 2, -6, 4, 2);
+      c.fillRect(w / 2 - 6, -6, 4, 2);
     } else if (animeId === 'kakashi') {
-      // Jōnin tactical green vest over navy turtleneck + Uzumaki red spiral back badge
-      octx.fillStyle = '#15803d';
-      octx.fillRect(-w / 2 + 1, -h / 2 + 2, w - 2, h - 7);
-      octx.fillStyle = '#0f172a';
-      octx.fillRect(-4, -h / 2, 8, 4);
-      octx.fillStyle = '#166534';
-      octx.fillRect(-w / 2 + 2, -4, 6, 4);
-      octx.fillRect(w / 2 - 8, -4, 6, 4);
-      octx.fillStyle = '#ef4444';
-      octx.fillRect(-2, 1, 4, 3);
+      c.fillStyle = '#15803d';
+      c.fillRect(-w / 2 + 1, -h / 2 + 2, w - 2, h - 7);
+      c.fillStyle = '#0f172a';
+      c.fillRect(-4, -h / 2, 8, 4);
+      c.fillStyle = '#166534';
+      c.fillRect(-w / 2 + 2, -4, 6, 4);
+      c.fillRect(w / 2 - 8, -4, 6, 4);
+      c.fillStyle = '#ef4444';
+      c.fillRect(-2, 1, 4, 3);
     } else if (animeId === 'killua') {
-      // Iconic white turtleneck under royal blue T-shirt + purple shorts belt
-      octx.fillStyle = '#f8fafc';
-      octx.fillRect(-5, -h / 2 - 1, 10, 5);
-      octx.fillStyle = '#1e40af';
-      octx.fillRect(-w / 2, -h / 2 + 4, w, h - 8);
-      octx.fillStyle = '#7e22ce';
-      octx.fillRect(-w / 2, 3, w, 4);
+      c.fillStyle = '#f8fafc';
+      c.fillRect(-5, -h / 2 - 1, 10, 5);
+      c.fillStyle = '#1e40af';
+      c.fillRect(-w / 2, -h / 2 + 4, w, h - 8);
+      c.fillStyle = '#7e22ce';
+      c.fillRect(-w / 2, 3, w, 4);
     }
-    octx.restore();
+    c.restore();
   }
 
-  function drawAnimeHeadRetro(x, y, q, animeId, facing) {
+  function drawAnimeHeadRetro(x, y, q, animeId, facing, targetCtx, drawPart) {
     if (!animeId || animeId === 'none') return;
+    const c = targetCtx || octx;
     const f = facing === -1 ? -1 : 1;
-    octx.save();
-    octx.translate(x, y);
-    octx.rotate(q || 0);
-    octx.scale(f, 1);
+    const showHair = drawPart !== 'face';
+    const showFace = drawPart !== 'hair';
+    c.save();
+    c.translate(x, y);
+    c.rotate(q || 0);
+    c.scale(f, 1);
     if (animeId === 'goku') {
-      // Iconic multi-angle black spiky Saiyan silhouette + sharp brow
-      octx.fillStyle = '#0f172a';
-      octx.fillRect(-9, -11, 18, 5);
-      octx.fillRect(-13, -10, 5, 4);
-      octx.fillRect(8, -10, 5, 4);
-      octx.fillRect(-11, -15, 5, 4);
-      octx.fillRect(-2, -16, 5, 6);
-      octx.fillRect(6, -15, 5, 4);
+      if (showHair) {
+        c.fillStyle = '#0f172a';
+        c.fillRect(-9, -11, 18, 5);
+        c.fillRect(-13, -10, 5, 4);
+        c.fillRect(8, -10, 5, 4);
+        c.fillRect(-11, -15, 5, 4);
+        c.fillRect(-2, -16, 5, 6);
+        c.fillRect(6, -15, 5, 4);
+      }
     } else if (animeId === 'naruto') {
-      // Spiky blonde hair + silver Konoha forehead protector
-      octx.fillStyle = '#facc15';
-      octx.fillRect(-10, -13, 20, 5);
-      octx.fillRect(-8, -16, 4, 4);
-      octx.fillRect(-1, -17, 4, 4);
-      octx.fillRect(5, -15, 4, 4);
-      octx.fillStyle = '#1e3a8a';
-      octx.fillRect(-9, -8, 18, 4);
-      octx.fillStyle = '#cbd5e1';
-      octx.fillRect(-5, -8, 10, 4);
-      octx.fillStyle = '#d97706';
-      octx.fillRect(-7, 2, 3, 1);
-      octx.fillRect(4, 2, 3, 1);
+      if (showHair) {
+        c.fillStyle = '#facc15';
+        c.fillRect(-10, -13, 20, 5);
+        c.fillRect(-8, -16, 4, 4);
+        c.fillRect(-1, -17, 4, 4);
+        c.fillRect(5, -15, 4, 4);
+        c.fillStyle = '#1e3a8a';
+        c.fillRect(-9, -8, 18, 4);
+        c.fillStyle = '#cbd5e1';
+        c.fillRect(-5, -8, 10, 4);
+      }
+      if (showFace) {
+        c.fillStyle = '#d97706';
+        c.fillRect(-7, 2, 3, 1);
+        c.fillRect(4, 2, 3, 1);
+      }
     } else if (animeId === 'luffy') {
-      // Dark hair + iconic straw hat with red band + left eye scar
-      octx.fillStyle = '#0f172a';
-      octx.fillRect(-9, -8, 18, 4);
-      octx.fillStyle = '#fde047';
-      octx.fillRect(-14, -9, 28, 3);
-      octx.fillRect(-9, -15, 18, 6);
-      octx.fillStyle = '#dc2626';
-      octx.fillRect(-9, -11, 18, 2);
-      octx.fillStyle = '#991b1b';
-      octx.fillRect(3, 2, 3, 2);
+      if (showHair) {
+        c.fillStyle = '#0f172a';
+        c.fillRect(-9, -8, 18, 4);
+        c.fillStyle = '#fde047';
+        c.fillRect(-14, -9, 28, 3);
+        c.fillRect(-9, -15, 18, 6);
+        c.fillStyle = '#dc2626';
+        c.fillRect(-9, -11, 18, 2);
+      }
+      if (showFace) {
+        c.fillStyle = '#991b1b';
+        c.fillRect(3, 2, 3, 2);
+      }
     } else if (animeId === 'gojo') {
-      // Tall white fluffy spikes + signature black blindfold with cyan Six Eyes glint
-      octx.fillStyle = '#f8fafc';
-      octx.fillRect(-9, -14, 18, 7);
-      octx.fillRect(-11, -11, 3, 5);
-      octx.fillRect(8, -11, 3, 5);
-      octx.fillRect(-6, -17, 4, 4);
-      octx.fillRect(1, -18, 4, 5);
-      octx.fillRect(6, -16, 4, 4);
-      octx.fillStyle = '#0f172a';
-      octx.fillRect(-9, -7, 18, 6);
-      octx.fillStyle = '#38bdf8';
-      octx.fillRect(2, -5, 3, 2);
+      if (showHair) {
+        c.fillStyle = '#f8fafc';
+        c.fillRect(-9, -14, 18, 7);
+        c.fillRect(-11, -11, 3, 5);
+        c.fillRect(8, -11, 3, 5);
+        c.fillRect(-6, -17, 4, 4);
+        c.fillRect(1, -18, 4, 5);
+        c.fillRect(6, -16, 4, 4);
+      }
+      if (showFace) {
+        c.fillStyle = '#0f172a';
+        c.fillRect(-9, -7, 18, 6);
+        c.fillStyle = '#38bdf8';
+        c.fillRect(2, -5, 3, 2);
+      }
     } else if (animeId === 'tanjiro') {
-      // Burgundy tousled hair + dark-red scar on left forehead + hanafuda earrings
-      octx.fillStyle = '#7f1d1d';
-      octx.fillRect(-10, -12, 20, 6);
-      octx.fillRect(-8, -15, 5, 4);
-      octx.fillRect(2, -16, 5, 5);
-      octx.fillRect(-11, -7, 3, 7);
-      octx.fillRect(8, -7, 3, 7);
-      octx.fillStyle = '#ef4444';
-      octx.fillRect(-6, -6, 3, 3);
-      octx.fillStyle = '#f8fafc';
-      octx.fillRect(-11, 2, 2, 4);
-      octx.fillRect(9, 2, 2, 4);
-      octx.fillStyle = '#dc2626';
-      octx.fillRect(-11, 3, 2, 2);
-      octx.fillRect(9, 3, 2, 2);
+      if (showHair) {
+        c.fillStyle = '#7f1d1d';
+        c.fillRect(-10, -12, 20, 6);
+        c.fillRect(-8, -15, 5, 4);
+        c.fillRect(2, -16, 5, 5);
+        c.fillRect(-11, -7, 3, 7);
+        c.fillRect(8, -7, 3, 7);
+      }
+      if (showFace) {
+        c.fillStyle = '#ef4444';
+        c.fillRect(-6, -6, 3, 3);
+        c.fillStyle = '#f8fafc';
+        c.fillRect(-11, 2, 2, 4);
+        c.fillRect(9, 2, 2, 4);
+        c.fillStyle = '#dc2626';
+        c.fillRect(-11, 3, 2, 2);
+        c.fillRect(9, 3, 2, 2);
+      }
     } else if (animeId === 'deku') {
-      // Fluffy dark-green pixel curls + subtle emerald cheek freckles
-      octx.fillStyle = '#14532d';
-      octx.fillRect(-10, -13, 20, 6);
-      octx.fillRect(-12, -10, 4, 6);
-      octx.fillRect(8, -10, 4, 6);
-      octx.fillRect(-8, -16, 5, 4);
-      octx.fillRect(-1, -17, 5, 4);
-      octx.fillRect(5, -15, 4, 4);
-      octx.fillStyle = '#15803d';
-      octx.fillRect(-6, 2, 2, 2);
-      octx.fillRect(4, 2, 2, 2);
+      if (showHair) {
+        c.fillStyle = '#14532d';
+        c.fillRect(-10, -13, 20, 6);
+        c.fillRect(-12, -10, 4, 6);
+        c.fillRect(8, -10, 4, 6);
+        c.fillRect(-8, -16, 5, 4);
+        c.fillRect(-1, -17, 5, 4);
+        c.fillRect(5, -15, 4, 4);
+      }
+      if (showFace) {
+        c.fillStyle = '#15803d';
+        c.fillRect(-6, 2, 2, 2);
+        c.fillRect(4, 2, 2, 2);
+      }
     } else if (animeId === 'saitama') {
-      // Clean bald head + pixel shine highlight
-      octx.fillStyle = '#ffffff';
-      octx.fillRect(-5, -8, 3, 3);
-      octx.fillRect(-2, -9, 2, 2);
+      if (showFace) {
+        c.fillStyle = '#ffffff';
+        c.fillRect(-5, -8, 3, 3);
+        c.fillRect(-2, -9, 2, 2);
+      }
     } else if (animeId === 'nezuko') {
-      // Long dark hair with orange flame tips + iconic green bamboo muzzle
-      octx.fillStyle = '#0f172a';
-      octx.fillRect(-10, -12, 20, 5);
-      octx.fillRect(-11, -7, 3, 13);
-      octx.fillRect(8, -7, 3, 13);
-      octx.fillStyle = '#f97316';
-      octx.fillRect(-11, 6, 3, 4);
-      octx.fillRect(8, 6, 3, 4);
-      octx.fillStyle = '#f472b6';
-      octx.fillRect(-8, -12, 3, 3);
-      octx.fillStyle = '#22c55e';
-      octx.fillRect(-5, 2, 10, 4);
-      octx.fillStyle = '#dc2626';
-      octx.fillRect(-7, 3, 2, 2);
-      octx.fillRect(5, 3, 2, 2);
+      if (showHair) {
+        c.fillStyle = '#0f172a';
+        c.fillRect(-10, -12, 20, 5);
+        c.fillRect(-11, -7, 3, 13);
+        c.fillRect(8, -7, 3, 13);
+        c.fillStyle = '#f97316';
+        c.fillRect(-11, 6, 3, 4);
+        c.fillRect(8, 6, 3, 4);
+        c.fillStyle = '#f472b6';
+        c.fillRect(-8, -12, 3, 3);
+      }
+      if (showFace) {
+        c.fillStyle = '#22c55e';
+        c.fillRect(-5, 2, 10, 4);
+        c.fillStyle = '#dc2626';
+        c.fillRect(-7, 3, 2, 2);
+        c.fillRect(5, 3, 2, 2);
+      }
     } else if (animeId === 'vegeta') {
-      // Widow's peak + tall Royal Saiyan flame hair + optional scouter glint
-      octx.fillStyle = '#0f172a';
-      octx.fillRect(-9, -12, 18, 6);
-      octx.fillRect(-2, -8, 4, 3);
-      octx.fillRect(-7, -18, 14, 6);
-      octx.fillRect(-4, -22, 8, 5);
-      octx.fillStyle = '#22c55e';
-      octx.fillRect(2, -4, 5, 3);
+      if (showHair) {
+        c.fillStyle = '#0f172a';
+        c.fillRect(-9, -12, 18, 6);
+        c.fillRect(-2, -8, 4, 3);
+        c.fillRect(-7, -18, 14, 6);
+        c.fillRect(-4, -22, 8, 5);
+      }
+      if (showFace) {
+        c.fillStyle = '#22c55e';
+        c.fillRect(2, -4, 5, 3);
+      }
     } else if (animeId === 'zoro') {
-      // Marimo spiky green hair + iconic eye scar + gold triple earrings
-      octx.fillStyle = '#16a34a';
-      octx.fillRect(-9, -12, 18, 5);
-      octx.fillRect(-7, -15, 4, 4);
-      octx.fillRect(-1, -16, 4, 4);
-      octx.fillRect(4, -14, 4, 4);
-      octx.fillStyle = '#0f172a';
-      octx.fillRect(2, -5, 2, 6);
-      octx.fillStyle = '#facc15';
-      octx.fillRect(-11, 2, 2, 3);
+      if (showHair) {
+        c.fillStyle = '#16a34a';
+        c.fillRect(-9, -12, 18, 5);
+        c.fillRect(-7, -15, 4, 4);
+        c.fillRect(-1, -16, 4, 4);
+        c.fillRect(4, -14, 4, 4);
+      }
+      if (showFace) {
+        c.fillStyle = '#0f172a';
+        c.fillRect(2, -5, 2, 6);
+        c.fillStyle = '#facc15';
+        c.fillRect(-11, 2, 2, 3);
+      }
     } else if (animeId === 'levi') {
-      // Sleek dark parted undercut + cool narrowed gaze
-      octx.fillStyle = '#0f172a';
-      octx.fillRect(-10, -11, 20, 6);
-      octx.fillRect(-9, -6, 6, 3);
-      octx.fillRect(2, -6, 6, 3);
-      octx.fillStyle = '#334155';
-      octx.fillRect(-10, -3, 2, 5);
-      octx.fillRect(8, -3, 2, 5);
+      if (showHair) {
+        c.fillStyle = '#0f172a';
+        c.fillRect(-10, -11, 20, 6);
+        c.fillRect(-9, -6, 6, 3);
+        c.fillRect(2, -6, 6, 3);
+        c.fillStyle = '#334155';
+        c.fillRect(-10, -3, 2, 5);
+        c.fillRect(8, -3, 2, 5);
+      }
     } else if (animeId === 'ichigo') {
-      // Bright spiky orange hair + sharp dark brows
-      octx.fillStyle = '#f97316';
-      octx.fillRect(-10, -13, 20, 6);
-      octx.fillRect(-8, -16, 4, 4);
-      octx.fillRect(-1, -17, 5, 5);
-      octx.fillRect(5, -15, 4, 4);
-      octx.fillRect(-11, -8, 3, 5);
-      octx.fillRect(8, -8, 3, 5);
+      if (showHair) {
+        c.fillStyle = '#f97316';
+        c.fillRect(-10, -13, 20, 6);
+        c.fillRect(-8, -16, 4, 4);
+        c.fillRect(-1, -17, 5, 5);
+        c.fillRect(5, -15, 4, 4);
+        c.fillRect(-11, -8, 3, 5);
+        c.fillRect(8, -8, 3, 5);
+      }
     } else if (animeId === 'sukuna') {
-      // Pale pink swept spikes + King of Curses black markings on forehead & cheeks
-      octx.fillStyle = '#fb7185';
-      octx.fillRect(-10, -13, 20, 6);
-      octx.fillRect(-7, -16, 4, 4);
-      octx.fillRect(2, -16, 5, 4);
-      octx.fillStyle = '#0f172a';
-      octx.fillRect(-4, -6, 8, 2);
-      octx.fillRect(-7, 2, 3, 2);
-      octx.fillRect(4, 2, 3, 2);
+      if (showHair) {
+        c.fillStyle = '#fb7185';
+        c.fillRect(-10, -13, 20, 6);
+        c.fillRect(-7, -16, 4, 4);
+        c.fillRect(2, -16, 5, 4);
+      }
+      if (showFace) {
+        c.fillStyle = '#0f172a';
+        c.fillRect(-4, -6, 8, 2);
+        c.fillRect(-7, 2, 3, 2);
+        c.fillRect(4, 2, 3, 2);
+      }
     } else if (animeId === 'kakashi') {
-      // Gravity-defying silver spikes + dark mask + tilted headband covering left eye
-      octx.fillStyle = '#cbd5e1';
-      octx.fillRect(-10, -14, 18, 7);
-      octx.fillRect(-6, -18, 6, 5);
-      octx.fillRect(3, -17, 6, 5);
-      octx.fillStyle = '#1e3a8a';
-      octx.fillRect(-9, -7, 18, 4);
-      octx.fillStyle = '#94a3b8';
-      octx.fillRect(-4, -7, 8, 3);
-      octx.fillStyle = '#0f172a';
-      octx.fillRect(-9, 0, 18, 8);
-      octx.fillRect(-8, -4, 7, 4);
+      if (showHair) {
+        c.fillStyle = '#cbd5e1';
+        c.fillRect(-10, -14, 18, 7);
+        c.fillRect(-6, -18, 6, 5);
+        c.fillRect(3, -17, 6, 5);
+        c.fillStyle = '#1e3a8a';
+        c.fillRect(-9, -7, 18, 4);
+        c.fillStyle = '#94a3b8';
+        c.fillRect(-4, -7, 8, 3);
+      }
+      if (showFace) {
+        c.fillStyle = '#0f172a';
+        c.fillRect(-9, 0, 18, 8);
+        c.fillRect(-8, -4, 7, 4);
+      }
     } else if (animeId === 'killua') {
-      // Fluffy silver-white Zoldyck hair + electric cyan spark glint
-      octx.fillStyle = '#f1f5f9';
-      octx.fillRect(-10, -13, 20, 6);
-      octx.fillRect(-12, -10, 4, 7);
-      octx.fillRect(8, -10, 4, 7);
-      octx.fillRect(-6, -16, 5, 4);
-      octx.fillRect(2, -16, 5, 4);
-      octx.fillStyle = '#38bdf8';
-      octx.fillRect(-12, -13, 2, 2);
-      octx.fillRect(10, -12, 2, 2);
+      if (showHair) {
+        c.fillStyle = '#f1f5f9';
+        c.fillRect(-10, -13, 20, 6);
+        c.fillRect(-12, -10, 4, 7);
+        c.fillRect(8, -10, 4, 7);
+        c.fillRect(-6, -16, 5, 4);
+        c.fillRect(2, -16, 5, 4);
+        c.fillStyle = '#38bdf8';
+        c.fillRect(-12, -13, 2, 2);
+        c.fillRect(10, -12, 2, 2);
+      }
     }
-    octx.restore();
+    c.restore();
+  }
+
+  // =========================================================================
+  // TRUE IN-ENGINE CONSTRUCT 2 SPRITE TEXTURE SKIN SYSTEM (CANVAS 2D + WEBGL)
+  // =========================================================================
+  const C2_PART_KINDS = { t3: 'head', t4: 'body', t5: 'arm', t6: 'arm', t7: 'leg', t8: 'leg', t50: 'hair' };
+  const _c2PartCanvasCache = new Map();
+  const _c2WebGLTexCache = new WeakMap();
+
+  function resolveC2RagdollSlot(inst) {
+    if (!inst) return null;
+    if (inst._swcSpawnSlot && inst._swcSpawnUid === inst.uid && typeof inst._swcSpawnSlot.team === 'number') {
+      return inst._swcSpawnSlot;
+    }
+    if (inst.type && inst.type.name === 't4') {
+      const team = inst.rb ? inst.rb[2] : 0;
+      const bodies = getTeamBodies(team);
+      const slot = Math.max(0, bodies.indexOf(inst));
+      return { team, slot };
+    }
+    if (inst.uid < 60 || inst.x < -120 || inst.y < -120) return null;
+    if (inst._swcBoundUid === inst.uid && inst._swcExactSlot) return inst._swcExactSlot;
+
+    const t4Arr = (state.types['t4'] && state.types['t4'].i) || [];
+    if (!t4Arr.length) return null;
+    // Exact Construct 2 spawn batch UID interval: every player's 7 parts share consecutive UIDs [t4.uid .. t4.uid+6]
+    let ownerBody = null;
+    let bestUidDiff = 9999;
+    for (let i = 0; i < t4Arr.length; i++) {
+      const b = t4Arr[i];
+      if (!b || typeof b.uid !== 'number') continue;
+      const diff = inst.uid - b.uid;
+      if (diff >= 0 && diff <= 12 && diff < bestUidDiff) {
+        bestUidDiff = diff;
+        ownerBody = b;
+      }
+    }
+    if (ownerBody) {
+      const team = ownerBody.rb ? ownerBody.rb[2] : 0;
+      const slot = Math.max(0, getTeamBodies(team).indexOf(ownerBody));
+      const res = { team, slot };
+      inst._swcBoundUid = inst.uid;
+      inst._swcExactSlot = res;
+      return res;
+    }
+    // Dynamic proximity fallback (not locked so pileups never stick wrong)
+    let closest = null, minD = 42;
+    for (let i = 0; i < t4Arr.length; i++) {
+      const b = t4Arr[i];
+      const d = Math.hypot(inst.x - b.x, inst.y - b.y);
+      if (d < minD) { minD = d; closest = b; }
+    }
+    if (!closest) return null;
+    const team = closest.rb ? closest.rb[2] : 0;
+    return { team, slot: Math.max(0, getTeamBodies(team).indexOf(closest)) };
+  }
+
+  function getResolvedLookForSlot(teamIdx, slotIdx) {
+    if (state.mode === 'online') {
+      if (!state.spectating && teamIdx === state.myTeam && slotIdx === state.mySlot) {
+        return getMyLook();
+      }
+      return state.slotLooks[`${teamIdx}_${slotIdx}`] || null;
+    }
+    if (state.mode === 'local') {
+      return teamIdx === 1 ? getP2Look() : getMyLook();
+    }
+    if (teamIdx === 0) {
+      const isP2Turn = Boolean(state.tournament && state.tournament.active && state.tournament.activeTurn === 'p2');
+      return isP2Turn ? getP2Look() : getMyLook();
+    }
+    return null;
+  }
+
+  function getBakedC2PartCanvas(kind, look, teamIdx) {
+    if (!look) return null;
+    const anObj = ANIME_PRESETS[look.an] || ANIME_PRESETS[0];
+    const isAnime = Boolean(anObj && anObj.id !== 'none');
+    const stObj = (isAnime && anObj.tone) ? { rgb: anObj.tone } : (SKIN_TONES[look.st] || SKIN_TONES[0]);
+    const toneRgb = stObj.rgb || [249, 186, 52];
+    const shirtRgb = (isAnime && anObj.t0s) ? anObj.t0s : (look.t0s || (teamIdx === 1 ? [220, 38, 38] : [40, 100, 170]));
+    const pantsRgb = (isAnime && anObj.t0p) ? anObj.t0p : (look.t0p || [255, 255, 255]);
+    const av = AVATAR_PRESETS[look.av] || 'ninguno';
+    const js = JERSEY_PRESETS[look.js] || 'lisa';
+    const sh = SHORTS_PRESETS[look.sh] || 'liso';
+    const hr = HAIR_PRESETS[look.hr] || 'clasico';
+
+    const readyCheck = kind === 'body' ? previewImgs.body
+      : (kind === 'arm' ? previewImgs.arm
+        : (kind === 'leg' ? previewImgs.leg
+          : (kind === 'head' ? previewImgs.head : previewImgs.hair)));
+    if (!readyCheck || !readyCheck.complete || !readyCheck.naturalWidth) return null;
+
+    const cacheKey = `${kind}|${anObj.id}|${toneRgb.join(',')}|${shirtRgb.join(',')}|${pantsRgb.join(',')}|${js}|${sh}|${hr}|${av}`;
+    if (_c2PartCanvasCache.has(cacheKey)) return _c2PartCanvasCache.get(cacheKey);
+    if (_c2PartCanvasCache.size > 320) _c2PartCanvasCache.clear();
+
+    const c = document.createElement('canvas');
+    const cx = c.getContext('2d');
+    cx.imageSmoothingEnabled = false;
+
+    if (kind === 'body') {
+      c.width = 27; c.height = 33;
+      cx.fillStyle = `rgb(${shirtRgb[0]},${shirtRgb[1]},${shirtRgb[2]})`;
+      cx.fillRect(0, 0, 27, 23);
+      cx.fillStyle = `rgb(${pantsRgb[0]},${pantsRgb[1]},${pantsRgb[2]})`;
+      cx.fillRect(0, 23, 27, 10);
+      cx.fillStyle = 'rgba(0,0,0,0.22)';
+      cx.fillRect(0, 22, 27, 1);
+      if (isAnime) {
+        drawAnimeBodyRetro(13.5, 14.5, 0, 27, 25, anObj.id, cx);
+      } else {
+        drawCustomJersey(13.5, 11, 0, 27, 22, js, 'rgba(255,255,255,0.9)', cx);
+        drawCustomShorts(13.5, 18, 0, 27, 25, sh, '#facc15', cx);
+      }
+      // Subtle pixel border depth
+      cx.fillStyle = 'rgba(0,0,0,0.16)';
+      cx.fillRect(0, 0, 1, 33); cx.fillRect(26, 0, 1, 33);
+      cx.globalCompositeOperation = 'destination-in';
+      cx.drawImage(previewImgs.body, 0, 0, 27, 33);
+    } else if (kind === 'arm') {
+      c.width = 9; c.height = 27;
+      cx.drawImage(previewImgs.arm, 0, 0, 9, 27);
+      const id = cx.getImageData(0, 0, 9, 27);
+      const d = id.data;
+      const sleeveRgb = isAnime
+        ? (anObj.id === 'saitama' ? [250, 204, 21] : (anObj.id === 'tanjiro' ? [22, 163, 74] : shirtRgb))
+        : shirtRgb;
+      for (let i = 0; i < d.length; i += 4) {
+        if (d[i + 3] === 0) continue;
+        const R = d[i], G = d[i + 1], B = d[i + 2];
+        const py = ((i / 4) / 9) | 0;
+        if (B > 180 && R < 80) {
+          d[i] = sleeveRgb[0]; d[i + 1] = sleeveRgb[1]; d[i + 2] = sleeveRgb[2];
+        } else {
+          // Anime gloves/wristbands OR natural skin tone
+          if (isAnime && anObj.id === 'saitama' && py >= 16) { d[i] = 220; d[i + 1] = 38; d[i + 2] = 38; }
+          else if (isAnime && (anObj.id === 'vegeta' || anObj.id === 'deku') && py >= 15) { d[i] = 248; d[i + 1] = 250; d[i + 2] = 252; }
+          else if (isAnime && anObj.id === 'goku' && py >= 18 && py <= 22) { d[i] = 29; d[i + 1] = 78; d[i + 2] = 216; }
+          else { d[i] = toneRgb[0]; d[i + 1] = toneRgb[1]; d[i + 2] = toneRgb[2]; }
+        }
+      }
+      cx.putImageData(id, 0, 0);
+    } else if (kind === 'leg') {
+      c.width = 9; c.height = 15;
+      cx.drawImage(previewImgs.leg, 0, 0, 9, 15);
+      const id = cx.getImageData(0, 0, 9, 15);
+      const d = id.data;
+      const bootRgb = (isAnime && anObj.id === 'saitama') ? [220, 38, 38] : [15, 23, 42];
+      for (let i = 0; i < d.length; i += 4) {
+        if (d[i + 3] === 0) continue;
+        const R = d[i], G = d[i + 1], B = d[i + 2];
+        const py = ((i / 4) / 9) | 0;
+        if (G > 180 && R < 80) {
+          d[i] = py === 6 ? 248 : pantsRgb[0];
+          d[i + 1] = py === 6 ? 250 : pantsRgb[1];
+          d[i + 2] = py === 6 ? 252 : pantsRgb[2];
+        } else if (R < 50 && G < 50 && B < 50) {
+          d[i] = bootRgb[0]; d[i + 1] = bootRgb[1]; d[i + 2] = bootRgb[2];
+        } else {
+          d[i] = toneRgb[0]; d[i + 1] = toneRgb[1]; d[i + 2] = toneRgb[2];
+        }
+      }
+      cx.putImageData(id, 0, 0);
+    } else if (kind === 'head') {
+      c.width = 21; c.height = 21;
+      cx.drawImage(previewImgs.head, 0, 0, 21, 21);
+      const id = cx.getImageData(0, 0, 21, 21);
+      const d = id.data;
+      for (let i = 0; i < d.length; i += 4) {
+        if (d[i + 3] === 0) continue;
+        const R = d[i], G = d[i + 1], B = d[i + 2];
+        // Keep pure eye white (255,252,245) 100% intact; only recolor skin pixels!
+        if (R > 225 && G > 225 && B > 225) continue;
+        d[i] = toneRgb[0]; d[i + 1] = toneRgb[1]; d[i + 2] = toneRgb[2];
+      }
+      cx.putImageData(id, 0, 0);
+      if (isAnime) {
+        drawAnimeHeadRetro(10.5, 11, 0, anObj.id, 1, cx, 'face');
+      }
+    } else if (kind === 'hair') {
+      c.width = 39; c.height = 39;
+      // Neck pivot at (19.5, 33) -> head center sits at (19.5, 23) leaving 23px clear sky above center!
+      if (isAnime) {
+        drawAnimeHeadRetro(19.5, 23, 0, anObj.id, 1, cx, 'hair');
+      } else if (hr === 'clasico') {
+        const tmp = document.createElement('canvas');
+        tmp.width = 21; tmp.height = 21;
+        const tx = tmp.getContext('2d');
+        tx.drawImage(previewImgs.hair, 0, 0, 21, 21);
+        const tid = tx.getImageData(0, 0, 21, 21);
+        const td = tid.data;
+        for (let i = 0; i < td.length; i += 4) {
+          if (td[i + 3] === 0) continue;
+          td[i] = 69; td[i + 1] = 26; td[i + 2] = 3; // rich natural dark hair brown
+        }
+        tx.putImageData(tid, 0, 0);
+        cx.drawImage(tmp, 9, 13);
+      } else {
+        drawCustomHair(19.5, 23, 0, hr, cx);
+      }
+      if (av !== 'ninguno') {
+        cx.save();
+        cx.font = '12px system-ui, sans-serif';
+        cx.textAlign = 'center';
+        cx.textBaseline = 'middle';
+        cx.fillText(av, 19.5, 6);
+        cx.restore();
+      }
+    }
+
+    _c2PartCanvasCache.set(cacheKey, c);
+    return c;
+  }
+
+  function getBakedWebGLTex(glw, key, canvas) {
+    if (!glw || !glw.H || !canvas) return null;
+    let glMap = _c2WebGLTexCache.get(glw);
+    if (!glMap) {
+      glMap = new Map();
+      _c2WebGLTexCache.set(glw, glMap);
+    }
+    if (glMap.has(key)) return glMap.get(key);
+    const gl = glw.H;
+    const tex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, canvas);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    glMap.set(key, tex);
+    return tex;
+  }
+
+  function hookC2SpriteSkins() {
+    const t4 = state.types['t4'] && state.types['t4'].i && state.types['t4'].i[0];
+    if (!t4) return;
+    const proto = Object.getPrototypeOf(t4);
+    if (!proto || proto._swcSkinHooked) return;
+    proto._swcSkinHooked = true;
+
+    const origSe = proto.se;
+    const origTc = proto.tc;
+
+    const prepareInstTexture = (inst) => {
+      if (!state.rt || !state.rt.ja || state.rt.ja.name !== 'partita') return null;
+      const tname = inst && inst.type && inst.type.name;
+      const kind = C2_PART_KINDS[tname];
+      if (!kind || !inst.Hb) return null;
+      const sl = resolveC2RagdollSlot(inst);
+      if (!sl) return null;
+      const look = getResolvedLookForSlot(sl.team, sl.slot);
+      if (!look) return null;
+      const baked = getBakedC2PartCanvas(kind, look, sl.team);
+      if (!baked) return null;
+      return { kind, baked, key: `${kind}_${sl.team}_${look.an}_${look.st}_${look.js}_${look.sh}_${look.hr}_${look.av}_${(look.t0s||[]).join(',')}_${(look.t0p||[]).join(',')}` };
+    };
+
+    if (typeof origSe === 'function') {
+      proto.se = function (ctx) {
+        const rep = prepareInstTexture(this);
+        if (!rep) return origSe.call(this, ctx);
+        const hb = this.Hb;
+        const oM = hb.M, oMh = hb.Mh, oW = hb.width, oH = hb.height;
+        const oIW = this.width, oIH = this.height, oXb = this.Xb, oYb = this.Yb;
+        hb.M = rep.baked;
+        hb.Mh = false;
+        hb.width = rep.baked.width;
+        hb.height = rep.baked.height;
+        if (rep.kind === 'hair') {
+          this.width = (oIW < 0 ? -1 : 1) * (Math.abs(oIW) * (39 / 21));
+          this.height = oIH * (39 / 21);
+          this.Xb = 0.5;
+          this.Yb = 33 / 39;
+        }
+        try {
+          return origSe.call(this, ctx);
+        } finally {
+          hb.M = oM; hb.Mh = oMh; hb.width = oW; hb.height = oH;
+          this.width = oIW; this.height = oIH; this.Xb = oXb; this.Yb = oYb;
+        }
+      };
+    }
+
+    if (typeof origTc === 'function') {
+      proto.tc = function (glw) {
+        const rep = prepareInstTexture(this);
+        if (!rep) return origTc.call(this, glw);
+        const tex = getBakedWebGLTex(glw, rep.key, rep.baked);
+        if (!tex) return origTc.call(this, glw);
+        const hb = this.Hb;
+        const oEk = this.Ek, oMh = hb.Mh;
+        const oIW = this.width, oIH = this.height, oXb = this.Xb, oYb = this.Yb;
+        this.Ek = tex;
+        hb.Mh = false;
+        let expanded = false;
+        if (rep.kind === 'hair') {
+          this.width = (oIW < 0 ? -1 : 1) * (Math.abs(oIW) * (39 / 21));
+          this.height = oIH * (39 / 21);
+          this.Xb = 0.5;
+          this.Yb = 33 / 39;
+          if (typeof this.ua === 'function') { this.ua(); expanded = true; }
+        }
+        try {
+          return origTc.call(this, glw);
+        } finally {
+          this.Ek = oEk; hb.Mh = oMh;
+          if (expanded) {
+            this.width = oIW; this.height = oIH; this.Xb = oXb; this.Yb = oYb;
+            if (typeof this.ua === 'function') this.ua();
+          }
+        }
+      };
+    }
   }
 
   // Dynamic trailing cloth physics (capes, cloaks, belts, haori tails, ribbons) reacting to player velocity
@@ -7517,6 +7918,36 @@
       octx.fillStyle = (s % 2 === 1) ? cols[0] : cols[1];
       octx.globalAlpha = 0.88 - f * 0.25;
       octx.fillRect(Math.round(ox - sw / 2), Math.round(oy), Math.round(sw), isCape ? 6 : 4);
+    }
+    octx.restore();
+  }
+
+  function drawBakedLookPreview(cx, yOffset, scale, look, teamIdx) {
+    const legC = getBakedC2PartCanvas('leg', look, teamIdx);
+    const bodyC = getBakedC2PartCanvas('body', look, teamIdx);
+    const armC = getBakedC2PartCanvas('arm', look, teamIdx);
+    const headC = getBakedC2PartCanvas('head', look, teamIdx);
+    const hairC = getBakedC2PartCanvas('hair', look, teamIdx);
+    octx.save();
+    octx.translate(cx, yOffset);
+    octx.scale(scale, scale);
+    octx.imageSmoothingEnabled = false;
+    if (legC) {
+      octx.drawImage(legC, -9, 14, 9, 15);
+      octx.drawImage(legC, 1, 14, 9, 15);
+    }
+    if (bodyC) {
+      octx.drawImage(bodyC, -13.5, -15, 27, 33);
+    }
+    if (armC) {
+      octx.drawImage(armC, -18, -14, 9, 27);
+      octx.drawImage(armC, 9, -14, 9, 27);
+    }
+    if (headC) {
+      octx.drawImage(headC, -11, -33, 21, 21);
+    }
+    if (hairC) {
+      octx.drawImage(hairC, -19.5, -45, 39, 39);
     }
     octx.restore();
   }
@@ -7723,13 +8154,21 @@
       }
       drawTeamFlag(NATIVE_FLAGS[fi].name, bx + 11, by + 11, 64, 40, fi, null);
       drawGamePixelText(NATIVE_FLAGS[fi].code, bx + 43, by + 57, 0.42, 'center', fi === activeSlot ? '#fde047' : '#e2e8f0');
-      if (fi === activeSlot) {
-        if (previewImgs.selecaoSel && previewImgs.selecaoSel.complete && previewImgs.selecaoSel.naturalWidth) {
-          octx.drawImage(previewImgs.selecaoSel, bx - 2, by - 2, 90, 84);
-        } else {
-          octx.strokeStyle = '#facc15';
-          octx.lineWidth = 3;
-          octx.strokeRect(bx, by, 86, 80);
+      const isP1PickedCard = isPick && td.is2p && td.p1Picked && fi === (td.p1FlagIdx % NATIVE_FLAGS.length);
+      if (fi === activeSlot || isP1PickedCard) {
+        const cardCol = isP1PickedCard && fi !== activeSlot ? '#38bdf8' : (td.pickWho === 2 && isPick ? '#f87171' : '#facc15');
+        octx.strokeStyle = cardCol;
+        octx.lineWidth = 3;
+        octx.strokeRect(bx - 1, by - 1, 88, 82);
+        if (td.is2p) {
+          const tagLbl = isP1PickedCard && fi !== activeSlot ? 'J1' : (td.pickWho === 2 ? 'J2' : 'J1');
+          octx.fillStyle = tagLbl === 'J2' ? '#dc2626' : '#2563eb';
+          octx.fillRect(bx + 2, by + 2, 22, 13);
+          octx.fillStyle = '#ffffff';
+          octx.font = '900 9px system-ui, sans-serif';
+          octx.textAlign = 'center';
+          octx.textBaseline = 'middle';
+          octx.fillText(tagLbl, bx + 13, by + 9);
         }
       }
     }
@@ -7793,6 +8232,12 @@
     octx.imageSmoothingEnabled = false;
     octx.clearRect(0, 0, overlay.width, overlay.height);
     if (!rt || !rt.ja) return;
+
+    // Hard preStart guard: NEVER allow entering partita before Country Selection & Group Showcase finish!
+    if (rt.ja.name === 'partita' && state.tournament && state.tournament.active && (state.tournament.preStart || state.tournament.overlayOpen || state.teamDrawAnim && state.teamDrawAnim.stage === 'pick')) {
+      goToLayout('titolo');
+      return;
+    }
 
     // Prevent Construct 2 goal slow-motion (rt.Je < 1) from getting stuck across online rounds
     // (unless World Cup Random Team Draw animation is actively holding clock at 0)
@@ -8779,44 +9224,14 @@
 
         const cx = 141;
         const bobY = Math.sin(now / 260) * 2;
-        const sRgb = skin.t0s || [40, 100, 170];
-        const pCol = skin.t0p || [255, 255, 255];
         const anObj = getActiveAnime();
         const isAnime = anObj && anObj.id !== 'none';
-        const effectiveToneRgb = (isAnime && anObj.tone) ? anObj.tone : skinTone.rgb;
         // Stadium floor spotlight oval
         octx.fillStyle = 'rgba(250, 204, 21, 0.16)';
         octx.beginPath();
         octx.ellipse(cx, 240, 44, 10, 0, 0, Math.PI * 2);
         octx.fill();
-        octx.save();
-        octx.translate(cx, 178 + bobY);
-        octx.scale(1.65, 1.65);
-        octx.translate(-cx, -112);
-        drawTintedSprite(previewImgs.leg, cx - 11, 130, 8, 14, pCol);
-        drawTintedSprite(previewImgs.leg, cx + 3, 130, 8, 14, pCol);
-        drawTintedSprite(previewImgs.body, cx - 13, 106, 26, 26, sRgb);
-        drawTintedSprite(previewImgs.arm, cx - 18, 108, 8, 20, effectiveToneRgb || null);
-        drawTintedSprite(previewImgs.arm, cx + 10, 108, 8, 20, effectiveToneRgb || null);
-        drawTintedSprite(previewImgs.head, cx - 10, 90, 20, 20, effectiveToneRgb);
-        if (isAnime) {
-          drawAnimeBodyRetro(cx, 119, 0, 22, 24, anObj.id);
-          drawAnimeHeadRetro(cx, 100, 0, anObj.id);
-        } else {
-          if (hair === 'clasico') drawTintedSprite(previewImgs.hair, cx - 10, 87, 20, 20, null);
-          else drawCustomHair(cx, 100, 0, hair);
-          drawCustomJersey(cx, 119, 0, 22, 24, jersey, 'rgba(255,255,255,0.9)');
-          drawCustomShorts(cx, 121, 0, 22, 24, shorts, '#facc15');
-        }
-        if (avatar !== 'ninguno') {
-          octx.save();
-          octx.font = '15px system-ui, sans-serif';
-          octx.textAlign = 'center';
-          octx.textBaseline = 'middle';
-          octx.fillText(avatar, cx, 86);
-          octx.restore();
-        }
-        octx.restore();
+        drawBakedLookPreview(cx, 184 + bobY, 1.65, getMyLook(), 0);
 
         const nameEditing = state.editingField === 'name';
         const nameCursor = nameEditing && blink ? '_' : '';
@@ -8925,35 +9340,8 @@
       octx.fillText(edWho === 2 ? 'J2' : 'J1', 35, 19);
 
       const cx = 106;
-      const sRgb = skin.t0s || [40, 100, 170];
-      const pCol = skin.t0p || [255, 255, 255];
-      const armRgb = (isAnime && anObj.tone) ? anObj.tone : (skinTone.rgb || null);
-
-      drawTintedSprite(previewImgs.leg, cx - 11, 56, 8, 14, pCol);
-      drawTintedSprite(previewImgs.leg, cx + 3, 56, 8, 14, pCol);
-      drawTintedSprite(previewImgs.body, cx - 13, 32, 26, 26, sRgb);
-      drawTintedSprite(previewImgs.arm, cx - 18, 34, 8, 20, armRgb);
-      drawTintedSprite(previewImgs.arm, cx + 10, 34, 8, 20, armRgb);
-      drawTintedSprite(previewImgs.head, cx - 10, 15, 20, 20, armRgb);
-      if (isAnime) {
-        drawAnimeBodyRetro(cx, 45, 0, 22, 24, anObj.id);
-        drawAnimeHeadRetro(cx, 25, 0, anObj.id);
-      } else {
-        if (hair === 'clasico') {
-          drawTintedSprite(previewImgs.hair, cx - 10, 12, 20, 20, null);
-        } else {
-          drawCustomHair(cx, 25, 0, hair);
-        }
-        drawCustomJersey(cx, 45, 0, 22, 24, jersey, 'rgba(255,255,255,0.9)');
-        drawCustomShorts(cx, 47, 0, 22, 24, shorts, '#facc15');
-      }
-
-      if (avatar !== 'ninguno') {
-        octx.font = '15px system-ui, sans-serif';
-        octx.textAlign = 'center';
-        octx.textBaseline = 'middle';
-        octx.fillText(avatar, cx, 10);
-      }
+      const previewLookObj = edWho === 2 ? getP2Look() : getMyLook();
+      drawBakedLookPreview(cx, 44, 0.94, previewLookObj, edWho === 2 ? 1 : 0);
 
       const drawGameBtn = (txt, x, y, w, h, bg, border) => {
         octx.save();
@@ -9031,6 +9419,7 @@
     }
 
     if (rt.ja.name === 'partita') {
+      hookC2SpriteSkins();
       // Prevent Construct 2's native P1 arrow (t13) from showing when J2 or Online Guest is aiming
       const t13 = state.types['t13'];
       if (t13 && t13.i && t13.i[0]) {
@@ -9083,54 +9472,6 @@
       const p2Bodies = getTeamBodies(1);
       const activeP1 = state.camMode === 'jugador' ? getCameraPlayerBody(0) : getActivePlayerBody(0);
       const activeP2 = getActivePlayerBody(1);
-      const skin = getActiveSkin();
-      const skinTone = SKIN_TONES[state.skinToneIdx] || SKIN_TONES[0];
-      const avatar = AVATAR_PRESETS[state.avatarIdx] || 'ninguno';
-
-      const drawAvatarOnHead = (head) => {
-        if (!head || avatar === 'ninguno') return;
-        octx.save();
-        octx.translate(head.x, head.y);
-        octx.rotate(head.q || 0);
-        octx.font = '15px system-ui, sans-serif';
-        octx.textAlign = 'center';
-        octx.textBaseline = 'middle';
-        octx.fillText(avatar, 0, -17);
-        octx.restore();
-      };
-
-      const heads = (state.types['t3'] && state.types['t3'].i) || [];
-      const armsL = (state.types['t5'] && state.types['t5'].i) || [];
-      const armsR = (state.types['t6'] && state.types['t6'].i) || [];
-      const legsL = (state.types['t7'] && state.types['t7'].i) || [];
-      const legsR = (state.types['t8'] && state.types['t8'].i) || [];
-      const t50 = (state.types['t50'] && state.types['t50'].i) || [];
-      const myTeamIdx = (state.mode === 'online' && state.role === 'guest') ? 1 : 0;
-      const oppTeamIdx = myTeamIdx === 0 ? 1 : 0;
-      const allBodies = p1Bodies.concat(p2Bodies);
-
-      const getPartBodyInfo = (part) => {
-        if (!part) return { team: -1, slot: -1 };
-        if (part._swcSpawnSlot && typeof part._swcSpawnSlot.team === 'number') {
-          return part._swcSpawnSlot;
-        }
-        if (typeof part._swcTeam === 'number' && typeof part._swcSlot === 'number') {
-          return { team: part._swcTeam, slot: part._swcSlot };
-        }
-        let best = null, bestD = 32;
-        for (let k = 0; k < allBodies.length; k++) {
-          const d = Math.hypot(part.x - allBodies[k].x, part.y - allBodies[k].y);
-          if (d < bestD) { bestD = d; best = allBodies[k]; }
-        }
-        const team = (best && best.rb) ? best.rb[2] : -1;
-        const slot = team === 0 ? p1Bodies.indexOf(best) : (team === 1 ? p2Bodies.indexOf(best) : -1);
-        if (team !== -1 && slot !== -1 && (now - (state.partitaEnteredAt || 0) > 450)) {
-          part._swcTeam = team;
-          part._swcSlot = slot;
-        }
-        return { team, slot };
-      };
-
       const renderSlotLook = (teamIdx, slotIdx, look) => {
         if (!look) return;
         const bodies = teamIdx === 0 ? p1Bodies : p2Bodies;
@@ -9138,142 +9479,11 @@
         if (!b) return;
         const anObj = ANIME_PRESETS[look.an] || ANIME_PRESETS[0];
         const isAnime = anObj && anObj.id !== 'none';
-        const tone = (isAnime && anObj.tone) ? { rgb: anObj.tone } : (SKIN_TONES[look.st] || SKIN_TONES[0]);
-        const av = AVATAR_PRESETS[look.av] || 'ninguno';
         const js = JERSEY_PRESETS[look.js] || 'lisa';
-        const sh = SHORTS_PRESETS[look.sh] || 'liso';
-        const hr = HAIR_PRESETS[look.hr] || 'clasico';
         const bodyRgb = (isAnime && anObj.t0s) ? anObj.t0s : look.t0s;
-
-        const isCustomLook = isAnime || hr !== 'clasico' || js !== 'lisa' || sh !== 'liso' || Boolean(tone.rgb) || Boolean(look.t0s) || Boolean(look.t0p);
-        const matchesSlot = (part) => {
-          const info = getPartBodyInfo(part);
-          return info.team === teamIdx && info.slot === slotIdx;
-        };
-
-        // Keep Box2D ragdoll physics active, hide raw mismatched C2 layers when rendering 1:1 custom/anime look
-        b.visible = !isCustomLook;
-        [legsL, legsR, armsL, armsR, heads, t50].forEach((arr) => {
-          for (let i = 0; i < arr.length; i++) {
-            if (!matchesSlot(arr[i])) continue;
-            if (arr === t50) {
-              arr[i].visible = !isCustomLook || (!isAnime && hr === 'clasico');
-              if (isCustomLook && !isAnime && hr === 'clasico') arr[i].visible = false;
-            } else {
-              arr[i].visible = !isCustomLook;
-            }
-          }
-        });
-
-        // Find head first to infer crisp left/right facing direction for anime & hair details
-        let playerFacing = teamIdx === 1 ? -1 : 1;
-        for (let hi = 0; hi < heads.length; hi++) {
-          if (matchesSlot(heads[hi])) {
-            playerFacing = heads[hi].width < 0 ? -1 : 1;
-            break;
-          }
-        }
-
-        // 1. Dynamic velocity-reactive cloth physics (capes, cloaks, sashes, ribbons) behind player torso
+        // Native C2 se/tc prototype hooks render pixel-recolored sprites directly inside Construct 2!
+        // Keep subtle velocity-reactive cape physics behind hero skins (Saitama, Levi, Tanjiro, etc.)
         drawPlayerClothPhysics(b, isAnime ? anObj.id : null, js, bodyRgb, now);
-
-        // 2. Legs (t7/t8 hotspot 0.444, 0): 1:1 tinted game leg sprites + retro boots
-        const pantsRgb = look.t0p || [255, 255, 255];
-        [legsL, legsR].forEach((arr) => {
-          for (let i = 0; i < arr.length; i++) {
-            const leg = arr[i];
-            if (!matchesSlot(leg)) continue;
-            if (isCustomLook) {
-              drawTintedSpriteAnchor(previewImgs.leg, leg.x, leg.y, leg.q, 9, 15, 0.444, 0, pantsRgb, 1);
-            }
-            octx.save();
-            octx.translate(leg.x, leg.y);
-            octx.rotate(leg.q || 0);
-            const bootCol = isAnime ? (anObj.id === 'saitama' ? '#dc2626' : (anObj.badge || '#0f172a')) : '#0f172a';
-            octx.fillStyle = bootCol;
-            octx.fillRect(-4, 10, 8, 5);
-            octx.fillStyle = '#f8fafc';
-            octx.fillRect(-4, 8, 8, 2);
-            octx.restore();
-          }
-        });
-
-        // 3. Torso (t4 hotspot 0.518, 0.515): 1:1 tinted pl_corpo sprite + jersey/shorts/anime coat
-        if (isCustomLook) {
-          const shirtCol = bodyRgb || (teamIdx === 1 ? [220, 38, 38] : [40, 100, 170]);
-          drawTintedSpriteAnchor(previewImgs.body, b.x, b.y, b.q, 27, 33, 0.518, 0.515, shirtCol, 1);
-          // Match pants band on bottom of torso to pCol cleanly
-          octx.save();
-          octx.translate(b.x, b.y);
-          octx.rotate(b.q || 0);
-          octx.fillStyle = `rgb(${pantsRgb[0]},${pantsRgb[1]},${pantsRgb[2]})`;
-          octx.fillRect(-11, 5, 22, 9);
-          octx.restore();
-        } else if (bodyRgb) {
-          applyNativeReplaceColor(b, bodyRgb[0], bodyRgb[1], bodyRgb[2]);
-        }
-
-        if (isAnime) {
-          drawAnimeBodyRetro(b.x, b.y, b.q, 25, 27, anObj.id);
-        } else if (isCustomLook) {
-          drawCustomJersey(b.x, b.y, b.q, 24, 24, js, 'rgba(255,255,255,0.9)');
-          drawCustomShorts(b.x, b.y, b.q, 24, 26, sh, '#facc15');
-        }
-
-        // 4. Arms (t5/t6 hotspot 0.444, 0): 1:1 skin tone sprite + sleeve + cuffs synced to arm physics
-        const armSkinCol = tone.rgb || [244, 194, 150];
-        [armsL, armsR].forEach((arr) => {
-          for (let i = 0; i < arr.length; i++) {
-            const arm = arr[i];
-            if (!matchesSlot(arm)) continue;
-            if (isCustomLook) {
-              drawTintedSpriteAnchor(previewImgs.arm, arm.x, arm.y, arm.q, 9, 27, 0.444, 0, armSkinCol, 1);
-            }
-            octx.save();
-            octx.translate(arm.x, arm.y);
-            octx.rotate(arm.q || 0);
-            if (isAnime) {
-              const sleeveCol = anObj.id === 'saitama' ? '#facc15' : (anObj.badge || '#1e293b');
-              octx.fillStyle = sleeveCol;
-              octx.fillRect(-4, 0, 9, 10);
-              if (anObj.id === 'saitama' || anObj.id === 'goku' || anObj.id === 'vegeta' || anObj.id === 'deku') {
-                octx.fillStyle = anObj.id === 'saitama' ? '#dc2626' : (anObj.id === 'goku' ? '#1d4ed8' : '#f8fafc');
-                octx.fillRect(-4, 18, 9, 8);
-              }
-            } else if (isCustomLook) {
-              const sleeveCol = bodyRgb || (teamIdx === 1 ? [220, 38, 38] : [40, 100, 170]);
-              octx.fillStyle = `rgb(${sleeveCol[0]},${sleeveCol[1]},${sleeveCol[2]})`;
-              octx.fillRect(-4, 0, 9, 10);
-            }
-            octx.restore();
-          }
-        });
-
-        // 5. Head (t3 hotspot 0.524, 0.952 -> pivot at neck, translate (0, -10) to exact head center!)
-        for (let i = 0; i < heads.length; i++) {
-          const h = heads[i];
-          if (!matchesSlot(h)) continue;
-          octx.save();
-          octx.translate(h.x, h.y);
-          octx.rotate(h.q || 0);
-          octx.translate(0, -10);
-          if (isCustomLook) {
-            drawTintedSpriteAnchor(previewImgs.head, 0, 0, 0, 21, 21, 0.5, 0.5, armSkinCol, playerFacing);
-          }
-          if (isAnime) {
-            drawAnimeHeadRetro(0, 0, 0, anObj.id, playerFacing);
-          } else if (isCustomLook) {
-            if (hr === 'clasico') drawTintedSpriteAnchor(previewImgs.hair, 0, -2, 0, 21, 21, 0.5, 0.5, null, playerFacing);
-            else drawCustomHair(0, 0, 0, hr);
-          }
-          if (av !== 'ninguno') {
-            octx.font = '15px system-ui, sans-serif';
-            octx.textAlign = 'center';
-            octx.textBaseline = 'middle';
-            octx.fillText(av, 0, -17);
-          }
-          octx.restore();
-        }
       };
 
       if (state.mode === 'online') {
@@ -9287,7 +9497,8 @@
           if (lk) renderSlotLook(1, i, lk);
         }
       } else {
-        const myLook = getMyLook();
+        const isP2Turn = Boolean(state.tournament && state.tournament.active && state.tournament.activeTurn === 'p2');
+        const myLook = isP2Turn ? getP2Look() : getMyLook();
         for (let i = 0; i < p1Bodies.length; i++) renderSlotLook(0, i, myLook);
         if (state.mode === 'local') {
           const p2Lk = getP2Look();
@@ -9329,8 +9540,8 @@
           const b = bodies[i];
           const isMyOwn = state.mode === 'online' ? (state.myTeam === teamIdx && state.mySlot === i) : (b === (teamIdx === 0 ? activeP1 : activeP2));
           const label = resolveSlotLabel(teamIdx, i, bodies.length);
-          // Subtle vertical stagger if two players overlap near the same X coordinate in 2v2/4v4
-          let yOff = -33;
+          // Subtle vertical stagger ABOVE anime spikes/crowns
+          let yOff = -44;
           for (let j = 0; j < i; j++) {
             if (Math.abs(bodies[j].x - b.x) < 28 && Math.abs(bodies[j].y - b.y) < 30) {
               yOff -= 13;
