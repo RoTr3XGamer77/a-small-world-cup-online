@@ -93,6 +93,11 @@
   ];
   const TOURNAMENT_NATIONS = REGION_PRESETS[0].nations;
   const CAM_PRESETS = ['pelota', 'jugador', 'completa'];
+  const GRAPHICS_PRESETS = [
+    { id: 'clasico', label: 'RETRO ORIGINAL', short: 'CLASICO 1X', mul: 1, detail: 0, color: '#94a3b8', bg: 'rgba(15, 23, 42, 0.88)' },
+    { id: 'intermedio', label: 'NITIDO HD PRO', short: 'HD 2X (+200%)', mul: 2, detail: 1, color: '#38bdf8', bg: 'rgba(12, 74, 110, 0.90)' },
+    { id: 'maximo', label: 'ULTRA REALISTA', short: 'IA 3X (+300%)', mul: 3, detail: 2, color: '#facc15', bg: 'rgba(20, 83, 45, 0.92)' }
+  ];
   const SKIN_PRESETS = [
     { id: 'clasico', label: 'CLÁSICO', t0s: null, t1s: null },
     { id: 'neon', label: 'NEÓN', t0s: [0, 230, 255], t0p: [15, 23, 42], t1s: [255, 40, 200], t1p: [255, 255, 255] },
@@ -263,6 +268,7 @@
     botNextKickAt: {},
     teamControl: 'closest', // 'closest' | 'manual' | 'all'
     camMode: 'pelota', // 'pelota' | 'jugador' | 'completa'
+    graphicsIdx: 0, // 0: RETRO ORIGINAL | 1: NITIDO HD PRO | 2: ULTRA REALISTA
     playerName: 'JUGADOR',
     p2Name: 'JUGADOR 2',
     editingPlayerIdx: 1, // 1 = J1, 2 = J2 (offline 2P customization)
@@ -325,6 +331,7 @@
         roundsIdx: state.roundsIdx,
         teamControl: state.teamControl,
         camMode: state.camMode,
+        graphicsIdx: state.graphicsIdx,
         playerName: state.playerName,
         p2Name: state.p2Name,
         skinIdx: state.skinIdx,
@@ -374,6 +381,7 @@
       }
       if (s.teamControl === 'closest' || s.teamControl === 'all' || s.teamControl === 'manual') state.teamControl = s.teamControl;
       if (CAM_PRESETS.indexOf(s.camMode) !== -1) state.camMode = s.camMode;
+      if (typeof s.graphicsIdx === 'number' && GRAPHICS_PRESETS[s.graphicsIdx]) state.graphicsIdx = s.graphicsIdx;
       if (typeof s.playerName === 'string' && s.playerName.trim()) state.playerName = s.playerName.trim().slice(0, 12);
       if (typeof s.p2Name === 'string' && s.p2Name.trim()) state.p2Name = s.p2Name.trim().slice(0, 12);
       if (typeof s.skinIdx === 'number' && SKIN_PRESETS[s.skinIdx]) state.skinIdx = s.skinIdx;
@@ -500,15 +508,35 @@
     }
     if (!rt._swcSetSizeHooked && typeof rt.setSize === 'function') {
       rt._swcSetSizeHooked = true;
+      rt._origGc = rt.gc;
       const origSetSize = rt.setSize;
       rt.setSize = function (a, f, q) {
+        const g = (typeof GRAPHICS_PRESETS !== 'undefined' && GRAPHICS_PRESETS[state.graphicsIdx]) || { mul: 1, detail: 0 };
         const natDpr = window.devicePixelRatio || window.webkitDevicePixelRatio || 1;
+        if (g.mul > 1 && typeof this._origGc === 'number') {
+          this.gc = 4; // smooth letterbox fill (disables integer-step snapping)
+        } else if (typeof this._origGc === 'number') {
+          this.gc = this._origGc;
+        }
         if (a > 0 && f > 0 && !this.tQ) {
-          // Keep devicePixelRatio >= minDpr consistently (do NOT revert it!) so Construct 2's Gb() pointer transform stays 1:1 with canvas pixels on mobile/small screens
+          // Keep devicePixelRatio >= minDpr consistently so Construct 2's pointer transform stays 1:1 with canvas pixels
           const minDpr = Math.max(natDpr, 702 / Math.max(1, a), 402 / Math.max(1, f));
-          this.devicePixelRatio = Math.min(2.75, minDpr);
+          if (g.mul >= 3) {
+            this.devicePixelRatio = Math.min(3.5, Math.max(minDpr, 2.25));
+          } else if (g.mul === 2) {
+            this.devicePixelRatio = Math.min(2.25, Math.max(minDpr, 1.5));
+          } else {
+            this.devicePixelRatio = Math.min(2.75, minDpr);
+          }
         } else {
           this.devicePixelRatio = natDpr;
+        }
+        this.Oa = g.mul >= 2;
+        if (this.Qa && typeof this.mm === 'function') {
+          this.mm(this.Qa, this.Oa);
+          if (this.Qa.imageSmoothingQuality !== undefined) {
+            this.Qa.imageSmoothingQuality = g.mul >= 3 ? 'high' : 'medium';
+          }
         }
         const res = origSetSize.call(this, a, f, q);
         if (!this.tQ) {
@@ -1513,6 +1541,7 @@
   // 3. IN-GAME OVERLAY CANVAS & ONLINE ROOM SCREEN (STRICTLY ISOLATED)
   // =========================================================================
   const overlay = document.createElement('canvas');
+  overlay.id = 'swc-mp-overlay';
   overlay.width = 700;
   overlay.height = 400;
   overlay.style.cssText = 'position:fixed;pointer-events:none;z-index:900;';
@@ -1614,6 +1643,117 @@
 
   function refreshLobbyUI() { }
 
+  function getGraphicsPreset() {
+    return GRAPHICS_PRESETS[state.graphicsIdx] || GRAPHICS_PRESETS[0];
+  }
+
+  function applyGraphicsEngine(forceResize) {
+    const g = getGraphicsPreset();
+    const rt = state.rt || ensureRuntime();
+    const c2 = document.getElementById('c2canvas');
+    if (c2) {
+      c2.style.imageRendering = g.mul === 1 ? 'pixelated' : 'auto';
+    }
+    if (overlay) {
+      overlay.style.imageRendering = g.mul === 1 ? 'pixelated' : 'auto';
+    }
+    if (rt) {
+      rt.Oa = g.mul >= 2;
+      if (typeof rt._origMa !== 'boolean') rt._origMa = Boolean(rt.Ma);
+      rt.Ma = g.mul >= 2 ? false : rt._origMa;
+      if (rt.D && !rt.D._swcHdHooked) {
+        rt.D._swcHdHooked = true;
+        const glw = rt.D;
+        const origVc = glw.Vc;
+        const origZg = glw.zg;
+        if (typeof origVc === 'function') {
+          glw.Vc = function (a, c, e) {
+            const gp = getGraphicsPreset();
+            if (gp.mul >= 2 && a === rt.O && c === rt.N && rt.width > rt.O && rt.height > rt.N) {
+              const t = origVc.call(this, rt.width, rt.height, true);
+              if (t) {
+                t._swcActualW = rt.width;
+                t._swcActualH = rt.height;
+                // Preserve Kf/Jf as logical O/N so C2 Layout.tc doesn't recreate FBO every frame
+                t.Kf = a;
+                t.Jf = c;
+              }
+              return t;
+            }
+            return origVc.call(this, a, c, e);
+          };
+        }
+        if (typeof origZg === 'function') {
+          glw.zg = function (a, n, c) {
+            const gp = getGraphicsPreset();
+            const res = origZg.call(this, a, n, c);
+            if (gp.mul >= 2 && a === rt.O && n === rt.N && rt.width > rt.O && rt.height > rt.N && this.H) {
+              this.H.viewport(0, 0, rt.width, rt.height);
+            }
+            return res;
+          };
+        }
+      }
+      if (rt.D) {
+        try {
+          rt.D.fd(null);
+          if (rt.ib) { rt.D.deleteTexture(rt.ib); rt.ib = null; }
+          if (rt.tb) { rt.D.deleteTexture(rt.tb); rt.tb = null; }
+        } catch (_) { }
+      }
+      if (rt.Qa && typeof rt.mm === 'function') {
+        try {
+          rt.mm(rt.Qa, rt.Oa);
+          if (rt.Qa.imageSmoothingQuality !== undefined) rt.Qa.imageSmoothingQuality = g.mul >= 3 ? 'high' : 'medium';
+        } catch (_) { }
+      }
+      if (rt.ja && rt.ja.V) {
+        for (let i = 0; i < rt.ja.V.length; i++) {
+          const lay = rt.ja.V[i];
+          if (!lay) continue;
+          if (!lay._origWa) lay._origWa = Array.isArray(lay.wa) ? lay.wa.slice() : [];
+          if (lay.name === 'GRID') lay.visible = (g.mul === 1);
+          // Disable Construct 2's built-in "x4" Pixelate WebGL shader in HD Pro (2x) and Ultra Realista (3x)
+          if (g.mul >= 2) {
+            if (lay.wa && lay.wa.length) lay.wa = [];
+            lay.be = false;
+          } else if (lay._origWa.length && (!lay.wa || !lay.wa.length)) {
+            lay.wa = lay._origWa.slice();
+          }
+        }
+      }
+      // Update WebGL texture sampling cleanly for stadium/menu backgrounds when switching preset
+      if (rt.D && rt.D.H && rt.D.textures_by_src) {
+        try {
+          const gl = rt.D.H;
+          const flt = g.mul >= 2 ? gl.LINEAR : gl.NEAREST;
+          for (const k in rt.D.textures_by_src) {
+            const tx = rt.D.textures_by_src[k];
+            if (tx) {
+              gl.bindTexture(gl.TEXTURE_2D, tx);
+              gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, flt);
+              gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, flt);
+            }
+          }
+          gl.bindTexture(gl.TEXTURE_2D, null);
+        } catch (_) { }
+      }
+      if (forceResize && typeof rt.setSize === 'function') {
+        try { rt.setSize(window.innerWidth || 700, window.innerHeight || 400, true); } catch (_) { }
+      }
+    }
+    syncOverlayRect();
+  }
+
+  function cycleGraphics() {
+    state.graphicsIdx = (state.graphicsIdx + 1) % GRAPHICS_PRESETS.length;
+    _c2PartCanvasCache.clear();
+    saveSettings();
+    applyGraphicsEngine(true);
+    const g = getGraphicsPreset();
+    showInGameToast(`🎬 IA GRAFICOS: ${g.label} (${g.short})`, 2000);
+  }
+
   function syncOverlayRect() {
     const c2 = document.getElementById('c2canvas');
     if (!c2) return null;
@@ -1622,8 +1762,9 @@
     const rt = ensureRuntime();
     const baseW = (rt && rt.O) ? rt.O : 700;
     const baseH = (rt && rt.N) ? rt.N : 400;
-    // Use crisp 3x pixel resolution in Online Hub, and 2x in World Cup Draw / Tournament Hub
-    const mul = state.lobbyOpen ? 3 : ((state.teamDrawAnim || (state.tournament && state.tournament.overlayOpen)) ? 2 : 1);
+    const g = getGraphicsPreset();
+    // Scale overlay pixels cleanly by max(graphics preset, UI crispness multiplier)
+    const mul = Math.max(g.mul || 1, state.lobbyOpen ? 3 : ((state.teamDrawAnim || (state.tournament && state.tournament.overlayOpen)) ? 2 : 1));
     const lw = baseW * mul;
     const lh = baseH * mul;
     if (overlay.width !== lw || overlay.height !== lh) {
@@ -1631,7 +1772,7 @@
       overlay.height = lh;
     }
     const rectCss = `left:${r.left}px;top:${r.top}px;width:${r.width}px;height:${r.height}px;`;
-    overlay.style.cssText = 'position:fixed;pointer-events:none;z-index:900;' + rectCss;
+    overlay.style.cssText = 'position:fixed;pointer-events:none;z-index:900;' + (g.mul === 1 ? 'image-rendering:pixelated;' : 'image-rendering:auto;') + rectCss;
     return r;
   }
 
@@ -2026,6 +2167,9 @@
     arm: 'images/pl_brsx-sheet0.png',
     leg: 'images/pl_gmsx-sheet0.png',
     hair: 'images/pl_capelli_pin-sheet0.png',
+    ball: 'images/ball-sheet0.png',
+    goal0: 'images/porta0-sheet0.png',
+    goal1: 'images/porta1-sheet0.png',
     font: 'images/sf_3x5_a.png',
     panelBg: 'images/scuritore.png',
     playBtn: 'images/title_playbtn-sheet0.png',
@@ -2876,6 +3020,7 @@
         if (pt.y >= 166 && pt.y <= 202) { cycleHair(); return; }
         if (pt.y >= 216 && pt.y <= 252) { cycleAvatar(); return; }
         if (pt.y >= 266 && pt.y <= 302) { cycleAnime(); return; }
+        if (pt.y >= 308 && pt.y <= 342) { cycleGraphics(); return; }
       }
       return;
     }
@@ -3022,6 +3167,10 @@
           e.stopImmediatePropagation();
           e.stopPropagation();
           if (shouldFireMenuTap(e, pt)) startInlineEdit('p2name', { x: 514, y: 176, w: 170, h: 34 });
+          return true;
+        }
+        if (pt.y >= 220 && pt.y <= 264) {
+          hitRight(() => { cycleGraphics(); });
           return true;
         }
       }
@@ -6260,6 +6409,7 @@
     if (rt.ja.name !== state.lastLayoutName) {
       const prevL = state.lastLayoutName;
       state.lastLayoutName = rt.ja.name;
+      applyGraphicsEngine(!prevL);
       state.matchInitDone = false;
       state.winHandled = false;
       state.lastBallUid = 0;
@@ -7555,9 +7705,10 @@
   // =========================================================================
   // TRUE IN-ENGINE CONSTRUCT 2 SPRITE TEXTURE SKIN SYSTEM (CANVAS 2D + WEBGL)
   // =========================================================================
-  const C2_PART_KINDS = { t3: 'head', t4: 'body', t5: 'arm', t6: 'arm', t7: 'leg', t8: 'leg', t50: 'hair' };
+  const C2_PART_KINDS = { t3: 'head', t4: 'body', t5: 'arm', t6: 'arm', t7: 'leg', t8: 'leg', t50: 'hair', t1: 'ball', t11: 'goal0', t12: 'goal1', t15: 'stadium' };
   const _c2PartCanvasCache = new Map();
   const _c2WebGLTexCache = new WeakMap();
+  const _ballTrail = [];
 
   function resolveC2RagdollSlot(inst) {
     if (!inst) return null;
@@ -7607,12 +7758,33 @@
     return { team, slot: Math.max(0, getTeamBodies(team).indexOf(closest)) };
   }
 
+  function getCpuDefaultLook(teamIdx) {
+    const r = getVar(teamIdx === 1 ? 'team1sR' : 'team0sR');
+    const g = getVar(teamIdx === 1 ? 'team1sG' : 'team0sG');
+    const b = getVar(teamIdx === 1 ? 'team1sB' : 'team0sB');
+    const pr = getVar(teamIdx === 1 ? 'team1pR' : 'team0pR');
+    const pg = getVar(teamIdx === 1 ? 'team1pG' : 'team0pG');
+    const pb = getVar(teamIdx === 1 ? 'team1pB' : 'team0pB');
+    const hasCustomVar = (typeof r === 'number' && (r + (g || 0) + (b || 0)) > 0);
+    return {
+      an: 0,
+      st: 0,
+      av: 0,
+      js: teamIdx === 1 ? 1 : 0,
+      sh: 1,
+      hr: 0,
+      t0s: hasCustomVar ? [r | 0, g | 0, b | 0] : (teamIdx === 1 ? [220, 38, 38] : [40, 100, 170]),
+      t0p: (typeof pr === 'number' && (pr + (pg || 0) + (pb || 0)) > 0) ? [pr | 0, pg | 0, pb | 0] : [255, 255, 255]
+    };
+  }
+
   function getResolvedLookForSlot(teamIdx, slotIdx) {
+    const gPreset = getGraphicsPreset();
     if (state.mode === 'online') {
       if (!state.spectating && teamIdx === state.myTeam && slotIdx === state.mySlot) {
         return getMyLook();
       }
-      return state.slotLooks[`${teamIdx}_${slotIdx}`] || null;
+      return state.slotLooks[`${teamIdx}_${slotIdx}`] || (gPreset.detail >= 1 ? getCpuDefaultLook(teamIdx) : null);
     }
     if (state.mode === 'local') {
       return teamIdx === 1 ? getP2Look() : getMyLook();
@@ -7621,10 +7793,246 @@
       const isP2Turn = Boolean(state.tournament && state.tournament.active && state.tournament.activeTurn === 'p2');
       return isP2Turn ? getP2Look() : getMyLook();
     }
-    return null;
+    return gPreset.detail >= 1 ? getCpuDefaultLook(1) : null;
   }
 
-  function getBakedC2PartCanvas(kind, look, teamIdx) {
+  function getBakedC2PartCanvas(kind, look, teamIdx, gOverride) {
+    const gPreset = gOverride || getGraphicsPreset();
+    const qMul = Math.max(1, gPreset.mul | 0);
+    const detail = gPreset.detail | 0;
+
+    if (kind === 'stadium') {
+      if (detail < 1) return null;
+      const arenaReady = Boolean(previewImgs.arenaBg && previewImgs.arenaBg.complete && previewImgs.arenaBg.naturalWidth);
+      const cacheKey = `stadium|${gPreset.id}|${qMul}`;
+      if (_c2PartCanvasCache.has(cacheKey)) return _c2PartCanvasCache.get(cacheKey);
+      const W = 500, H = 286;
+      const c = document.createElement('canvas');
+      c.width = W * qMul;
+      c.height = H * qMul;
+      const cx = c.getContext('2d');
+      cx.save();
+      cx.scale(qMul, qMul);
+      cx.imageSmoothingEnabled = true;
+      if (cx.imageSmoothingQuality !== undefined) cx.imageSmoothingQuality = detail >= 2 ? 'high' : 'medium';
+
+      if (detail >= 2 && arenaReady) {
+        // ULTRA REALISTA: Full 3D stadium stands, floodlights & night atmosphere composited from arenaBg
+        const aW = previewImgs.arenaBg.naturalWidth;
+        const aH = previewImgs.arenaBg.naturalHeight;
+        cx.drawImage(previewImgs.arenaBg, 0, 0, aW, Math.round(aH * 0.475), 0, 0, W, 166);
+        // Subtle top vignette so HUD scoreboard & names remain high-contrast
+        const topVig = cx.createLinearGradient(0, 0, 0, 166);
+        topVig.addColorStop(0, 'rgba(2, 6, 23, 0.52)');
+        topVig.addColorStop(0.35, 'rgba(2, 6, 23, 0.14)');
+        topVig.addColorStop(1, 'rgba(2, 6, 23, 0.22)');
+        cx.fillStyle = topVig;
+        cx.fillRect(0, 0, W, 166);
+      } else {
+        // NITIDO HD PRO: Crisp architectural stadium sky, stands, and floodlight halos
+        const skyG = cx.createLinearGradient(0, 0, 0, 165);
+        skyG.addColorStop(0, '#020617');
+        skyG.addColorStop(0.55, '#0f172a');
+        skyG.addColorStop(1, '#1e293b');
+        cx.fillStyle = skyG;
+        cx.fillRect(0, 0, W, 165);
+
+        cx.strokeStyle = 'rgba(148, 163, 184, 0.24)';
+        cx.lineWidth = 2.2;
+        cx.beginPath();
+        cx.moveTo(0, 56);
+        cx.quadraticCurveTo(250, 10, 500, 56);
+        cx.stroke();
+        const standG = cx.createLinearGradient(0, 62, 0, 160);
+        standG.addColorStop(0, '#0f172a');
+        standG.addColorStop(1, '#1e293b');
+        cx.fillStyle = standG;
+        cx.fillRect(0, 62, W, 98);
+        for (let row = 0; row < 10; row++) {
+          const sy = 68 + row * 8.6;
+          cx.fillStyle = row % 2 === 0 ? 'rgba(30, 41, 59, 0.65)' : 'rgba(15, 23, 42, 0.72)';
+          cx.fillRect(0, sy, W, 4);
+          for (let sx = (row % 2) * 4; sx < W; sx += 7.5) {
+            const seed = ((sx * 19 + row * 73) % 97);
+            cx.fillStyle = seed < 14 ? '#ef4444' : (seed < 28 ? '#3b82f6' : (seed < 38 ? '#facc15' : (seed < 45 ? '#ffffff' : 'rgba(148,163,184,0.42)')));
+            cx.beginPath();
+            cx.arc(sx, sy + 1.5, 1.3, 0, Math.PI * 2);
+            cx.fill();
+          }
+        }
+        const drawTowerLight = (lx, ly) => {
+          const glow = cx.createRadialGradient(lx, ly, 3, lx, ly, 86);
+          glow.addColorStop(0, 'rgba(255, 255, 255, 0.96)');
+          glow.addColorStop(0.18, 'rgba(254, 240, 138, 0.52)');
+          glow.addColorStop(0.55, 'rgba(186, 230, 253, 0.16)');
+          glow.addColorStop(1, 'rgba(0,0,0,0)');
+          cx.fillStyle = glow;
+          cx.fillRect(lx - 90, ly - 90, 180, 180);
+        };
+        drawTowerLight(95, 58);
+        drawTowerLight(405, 58);
+      }
+
+      // Stadium LED Perimeter Boards along horizon
+      cx.fillStyle = '#020617';
+      cx.fillRect(0, 155, W, 10);
+      const ledColors = ['#0ea5e9', '#16a34a', '#eab308', '#dc2626', '#2563eb'];
+      for (let bx = 0; bx < W; bx += 50) {
+        const lg = cx.createLinearGradient(bx, 156, bx + 48, 164);
+        lg.addColorStop(0, ledColors[(bx / 50) % ledColors.length]);
+        lg.addColorStop(1, '#0f172a');
+        cx.fillStyle = lg;
+        cx.fillRect(bx + 1, 156, 46, 7);
+      }
+
+      // Lush High-Definition Football Pitch Turf & Mowing Stripes (y: 164..286)
+      const turfG = cx.createLinearGradient(0, 164, 0, H);
+      turfG.addColorStop(0, '#14532d');
+      turfG.addColorStop(0.35, '#15803d');
+      turfG.addColorStop(0.82, '#166534');
+      turfG.addColorStop(1, '#052e16');
+      cx.fillStyle = turfG;
+      cx.fillRect(0, 164, W, H - 164);
+      for (let sx = 0; sx < W; sx += 44) {
+        cx.fillStyle = ((sx / 44) % 2 === 0) ? 'rgba(74, 222, 128, 0.14)' : 'rgba(5, 46, 22, 0.16)';
+        cx.fillRect(sx, 164, 22, H - 164);
+      }
+      if (detail >= 2) {
+        // Subtle stadium pitch depth lighting & crisp fine turf sheen
+        const spotTurf = cx.createRadialGradient(250, 215, 20, 250, 215, 230);
+        spotTurf.addColorStop(0, 'rgba(134, 239, 172, 0.15)');
+        spotTurf.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        cx.fillStyle = spotTurf;
+        cx.fillRect(0, 164, W, H - 164);
+      }
+      // Crisp white chalk lines (far touchline, halfway line, front border, center circle)
+      cx.strokeStyle = 'rgba(255, 255, 255, 0.82)';
+      cx.lineWidth = 1.6;
+      cx.beginPath();
+      cx.moveTo(0, 166); cx.lineTo(W, 166);
+      cx.moveTo(W / 2, 166); cx.lineTo(W / 2, H);
+      cx.moveTo(0, 260); cx.lineTo(W, 260);
+      cx.stroke();
+      cx.strokeStyle = 'rgba(255, 255, 255, 0.48)';
+      cx.lineWidth = 1.2;
+      cx.beginPath();
+      cx.ellipse(W / 2, 220, 48, 13, 0, 0, Math.PI * 2);
+      cx.stroke();
+      cx.restore();
+      if (detail < 2 || arenaReady) _c2PartCanvasCache.set(cacheKey, c);
+      return c;
+    }
+
+    if (kind === 'ball') {
+      if (detail < 1) return null;
+      const cacheKey = `ball|${gPreset.id}|${qMul}`;
+      if (_c2PartCanvasCache.has(cacheKey)) return _c2PartCanvasCache.get(cacheKey);
+      const c = document.createElement('canvas');
+      c.width = 24 * qMul;
+      c.height = 24 * qMul;
+      const cx = c.getContext('2d');
+      cx.save();
+      cx.scale(qMul, qMul);
+      cx.imageSmoothingEnabled = true;
+      // Sphere clipping
+      cx.beginPath();
+      cx.arc(12, 12, 11.2, 0, Math.PI * 2);
+      cx.clip();
+      // 3D lit soccer ball leather sphere
+      const sph = cx.createRadialGradient(8.4, 7.6, 1.5, 12, 12, 12);
+      sph.addColorStop(0, '#ffffff');
+      sph.addColorStop(0.55, '#e2e8f0');
+      sph.addColorStop(0.88, '#94a3b8');
+      sph.addColorStop(1, '#334155');
+      cx.fillStyle = sph;
+      cx.fillRect(0, 0, 24, 24);
+      // Stitched seams
+      cx.strokeStyle = detail >= 2 ? 'rgba(30, 41, 59, 0.55)' : 'rgba(51, 65, 85, 0.45)';
+      cx.lineWidth = 0.7;
+      const patches = [
+        [12, 12, 3.6],
+        [4.2, 6.2, 2.8],
+        [19.8, 6.2, 2.8],
+        [3.6, 17.5, 2.8],
+        [20.4, 17.5, 2.8],
+        [12, 1.8, 2.3],
+        [12, 22.2, 2.3]
+      ];
+      cx.beginPath();
+      for (let i = 1; i < patches.length; i++) {
+        cx.moveTo(12, 12);
+        cx.lineTo(patches[i][0], patches[i][1]);
+      }
+      cx.stroke();
+      // Pentagon dark leather panels
+      for (let p = 0; p < patches.length; p++) {
+        const [px, py, pr] = patches[p];
+        cx.fillStyle = p === 0 ? '#0f172a' : '#1e293b';
+        cx.beginPath();
+        for (let k = 0; k < 5; k++) {
+          const ang = (k / 5) * Math.PI * 2 - Math.PI / 2;
+          const vx = px + Math.cos(ang) * pr;
+          const vy = py + Math.sin(ang) * pr;
+          if (k === 0) cx.moveTo(vx, vy);
+          else cx.lineTo(vx, vy);
+        }
+        cx.closePath();
+        cx.fill();
+      }
+      // Glossy specular catchlight & outer AO ring
+      const shine = cx.createRadialGradient(8.2, 7.2, 0.4, 8.2, 7.2, 4.8);
+      shine.addColorStop(0, 'rgba(255,255,255,0.82)');
+      shine.addColorStop(1, 'rgba(255,255,255,0)');
+      cx.fillStyle = shine;
+      cx.fillRect(2, 2, 12, 12);
+      cx.strokeStyle = 'rgba(15, 23, 42, 0.72)';
+      cx.lineWidth = 0.85;
+      cx.beginPath();
+      cx.arc(12, 12, 11.0, 0, Math.PI * 2);
+      cx.stroke();
+      cx.restore();
+      _c2PartCanvasCache.set(cacheKey, c);
+      return c;
+    }
+
+    if (kind === 'goal0' || kind === 'goal1') {
+      if (detail < 1) return null;
+      const gImg = kind === 'goal0' ? previewImgs.goal0 : previewImgs.goal1;
+      if (!gImg || !gImg.complete || !gImg.naturalWidth) return null;
+      const cacheKey = `${kind}|${gPreset.id}|${qMul}`;
+      if (_c2PartCanvasCache.has(cacheKey)) return _c2PartCanvasCache.get(cacheKey);
+      const c = document.createElement('canvas');
+      c.width = 50 * qMul;
+      c.height = 140 * qMul;
+      const cx = c.getContext('2d');
+      cx.save();
+      cx.scale(qMul, qMul);
+      cx.imageSmoothingEnabled = true;
+      cx.drawImage(gImg, 0, 0, 50, 140);
+      // Overlay crisp diamond net tension lines & brushed metallic post sheen inside native alpha silhouette
+      cx.globalCompositeOperation = 'source-atop';
+      cx.strokeStyle = detail >= 2 ? 'rgba(255,255,255,0.28)' : 'rgba(255,255,255,0.18)';
+      cx.lineWidth = 0.75;
+      cx.beginPath();
+      for (let d = -140; d < 190; d += 7) {
+        cx.moveTo(0, d); cx.lineTo(50, d + 50);
+        cx.moveTo(50, d); cx.lineTo(0, d + 50);
+      }
+      cx.stroke();
+      // Metallic crossbar & upright sheen
+      const postX = kind === 'goal0' ? 44 : 0;
+      const postGrad = cx.createLinearGradient(postX, 0, postX + 6, 0);
+      postGrad.addColorStop(0, 'rgba(255,255,255,0.42)');
+      postGrad.addColorStop(0.5, 'rgba(255,255,255,0.08)');
+      postGrad.addColorStop(1, 'rgba(15,23,42,0.35)');
+      cx.fillStyle = postGrad;
+      cx.fillRect(postX, 0, 6, 140);
+      cx.fillRect(0, 0, 50, 6);
+      cx.restore();
+      _c2PartCanvasCache.set(cacheKey, c);
+      return c;
+    }
+
     if (!look) return null;
     const anObj = ANIME_PRESETS[look.an] || ANIME_PRESETS[0];
     const isAnime = Boolean(anObj && anObj.id !== 'none');
@@ -7643,16 +8051,19 @@
           : (kind === 'head' ? previewImgs.head : previewImgs.hair)));
     if (!readyCheck || !readyCheck.complete || !readyCheck.naturalWidth) return null;
 
-    const cacheKey = `${kind}|${anObj.id}|${toneRgb.join(',')}|${shirtRgb.join(',')}|${pantsRgb.join(',')}|${js}|${sh}|${hr}|${av}`;
+    const cacheKey = `${gPreset.id}|${kind}|${anObj.id}|${toneRgb.join(',')}|${shirtRgb.join(',')}|${pantsRgb.join(',')}|${js}|${sh}|${hr}|${av}`;
     if (_c2PartCanvasCache.has(cacheKey)) return _c2PartCanvasCache.get(cacheKey);
-    if (_c2PartCanvasCache.size > 320) _c2PartCanvasCache.clear();
+    if (_c2PartCanvasCache.size > 480) _c2PartCanvasCache.clear();
 
     const c = document.createElement('canvas');
     const cx = c.getContext('2d');
-    cx.imageSmoothingEnabled = false;
+    cx.imageSmoothingEnabled = detail >= 1;
+    if (cx.imageSmoothingQuality !== undefined) cx.imageSmoothingQuality = detail >= 2 ? 'high' : 'medium';
 
     if (kind === 'body') {
-      c.width = 27; c.height = 33;
+      c.width = 27 * qMul; c.height = 33 * qMul;
+      cx.save();
+      cx.scale(qMul, qMul);
       cx.fillStyle = `rgb(${shirtRgb[0]},${shirtRgb[1]},${shirtRgb[2]})`;
       cx.fillRect(0, 0, 27, 23);
       cx.fillStyle = `rgb(${pantsRgb[0]},${pantsRgb[1]},${pantsRgb[2]})`;
@@ -7665,38 +8076,110 @@
         drawCustomJersey(13.5, 11, 0, 27, 22, js, 'rgba(255,255,255,0.9)', cx);
         drawCustomShorts(13.5, 18, 0, 27, 25, sh, '#facc15', cx);
       }
-      // Subtle pixel border depth
-      cx.fillStyle = 'rgba(0,0,0,0.16)';
-      cx.fillRect(0, 0, 1, 33); cx.fillRect(26, 0, 1, 33);
-      cx.globalCompositeOperation = 'destination-in';
-      cx.drawImage(previewImgs.body, 0, 0, 27, 33);
+      if (detail >= 1) {
+        // 3D cylindrical jersey lighting & stitched neck collar + fabric fold creases
+        const tGrad = cx.createLinearGradient(0, 0, 27, 0);
+        tGrad.addColorStop(0, 'rgba(0,0,0,0.28)');
+        tGrad.addColorStop(0.28, 'rgba(255,255,255,0.22)');
+        tGrad.addColorStop(0.7, 'rgba(255,255,255,0.03)');
+        tGrad.addColorStop(1, 'rgba(0,0,0,0.34)');
+        cx.fillStyle = tGrad;
+        cx.fillRect(0, 0, 27, 33);
+        // Realistic neckline & collar trim
+        cx.fillStyle = `rgb(${toneRgb[0]},${toneRgb[1]},${toneRgb[2]})`;
+        cx.beginPath();
+        cx.ellipse(13.5, 1.2, 4.2, 2.2, 0, 0, Math.PI * 2);
+        cx.fill();
+        cx.strokeStyle = 'rgba(255,255,255,0.55)';
+        cx.lineWidth = 0.85;
+        cx.beginPath();
+        cx.arc(13.5, 1.2, 4.4, 0.15, Math.PI - 0.15);
+        cx.stroke();
+        // Shorts center seam & hem highlights
+        cx.strokeStyle = 'rgba(0,0,0,0.26)';
+        cx.lineWidth = 0.7;
+        cx.beginPath();
+        cx.moveTo(13.5, 25); cx.lineTo(13.5, 33);
+        cx.stroke();
+        if (detail >= 2) {
+          // Subtle chest muscle / pectoral & fabric crease lines + miniature embroidered crest
+          cx.strokeStyle = 'rgba(255,255,255,0.24)';
+          cx.lineWidth = 0.65;
+          cx.beginPath();
+          cx.moveTo(7, 13.5); cx.quadraticCurveTo(13.5, 15.8, 20, 13.5);
+          cx.moveTo(6, 18.5); cx.quadraticCurveTo(13.5, 20, 21, 18.5);
+          cx.stroke();
+          cx.fillStyle = '#facc15';
+          cx.beginPath();
+          cx.arc(17.5, 8.2, 1.6, 0, Math.PI * 2);
+          cx.fill();
+        }
+      } else {
+        cx.fillStyle = 'rgba(0,0,0,0.16)';
+        cx.fillRect(0, 0, 1, 33); cx.fillRect(26, 0, 1, 33);
+      }
+      if (detail >= 2) {
+        // Ultra Realista smooth anti-aliased athletic torso contour clipping (zero staircase edges)
+        cx.globalCompositeOperation = 'destination-in';
+        cx.beginPath();
+        cx.roundRect ? cx.roundRect(1.5, 0.8, 24, 31.4, 4.5) : cx.rect(1.5, 0.8, 24, 31.4);
+        cx.fill();
+      } else {
+        cx.globalCompositeOperation = 'destination-in';
+        cx.drawImage(previewImgs.body, 0, 0, 27, 33);
+      }
+      cx.restore();
     } else if (kind === 'arm') {
-      c.width = 9; c.height = 27;
-      cx.drawImage(previewImgs.arm, 0, 0, 9, 27);
-      const id = cx.getImageData(0, 0, 9, 27);
+      const baseC = document.createElement('canvas');
+      baseC.width = 9; baseC.height = 27;
+      const bx = baseC.getContext('2d');
+      bx.drawImage(previewImgs.arm, 0, 0, 9, 27);
+      const id = bx.getImageData(0, 0, 9, 27);
       const d = id.data;
       const sleeveRgb = isAnime
         ? (anObj.id === 'saitama' ? [250, 204, 21] : (anObj.id === 'tanjiro' ? [22, 163, 74] : shirtRgb))
         : shirtRgb;
       for (let i = 0; i < d.length; i += 4) {
         if (d[i + 3] === 0) continue;
-        const R = d[i], G = d[i + 1], B = d[i + 2];
+        const R = d[i], B = d[i + 2];
         const py = ((i / 4) / 9) | 0;
         if (B > 180 && R < 80) {
           d[i] = sleeveRgb[0]; d[i + 1] = sleeveRgb[1]; d[i + 2] = sleeveRgb[2];
         } else {
-          // Anime gloves/wristbands OR natural skin tone
           if (isAnime && anObj.id === 'saitama' && py >= 16) { d[i] = 220; d[i + 1] = 38; d[i + 2] = 38; }
           else if (isAnime && (anObj.id === 'vegeta' || anObj.id === 'deku') && py >= 15) { d[i] = 248; d[i + 1] = 250; d[i + 2] = 252; }
           else if (isAnime && anObj.id === 'goku' && py >= 18 && py <= 22) { d[i] = 29; d[i + 1] = 78; d[i + 2] = 216; }
           else { d[i] = toneRgb[0]; d[i + 1] = toneRgb[1]; d[i + 2] = toneRgb[2]; }
         }
       }
-      cx.putImageData(id, 0, 0);
+      bx.putImageData(id, 0, 0);
+      c.width = 9 * qMul; c.height = 27 * qMul;
+      cx.save();
+      cx.scale(qMul, qMul);
+      cx.imageSmoothingEnabled = detail >= 1;
+      cx.drawImage(baseC, 0, 0, 9, 27);
+      if (detail >= 1) {
+        const aGrad = cx.createLinearGradient(0, 0, 9, 0);
+        aGrad.addColorStop(0, 'rgba(255,255,255,0.22)');
+        aGrad.addColorStop(0.55, 'rgba(0,0,0,0)');
+        aGrad.addColorStop(1, 'rgba(0,0,0,0.32)');
+        cx.globalCompositeOperation = 'source-atop';
+        cx.fillStyle = aGrad;
+        cx.fillRect(0, 0, 9, 27);
+        if (detail >= 2) {
+          cx.fillStyle = 'rgba(255,255,255,0.35)';
+          cx.fillRect(1, 9.5, 7, 0.7);
+          cx.fillStyle = 'rgba(0,0,0,0.24)';
+          cx.fillRect(2, 17, 5, 0.6);
+        }
+      }
+      cx.restore();
     } else if (kind === 'leg') {
-      c.width = 9; c.height = 15;
-      cx.drawImage(previewImgs.leg, 0, 0, 9, 15);
-      const id = cx.getImageData(0, 0, 9, 15);
+      const baseC = document.createElement('canvas');
+      baseC.width = 9; baseC.height = 15;
+      const bx = baseC.getContext('2d');
+      bx.drawImage(previewImgs.leg, 0, 0, 9, 15);
+      const id = bx.getImageData(0, 0, 9, 15);
       const d = id.data;
       const bootRgb = (isAnime && anObj.id === 'saitama') ? [220, 38, 38] : [15, 23, 42];
       for (let i = 0; i < d.length; i += 4) {
@@ -7713,26 +8196,172 @@
           d[i] = toneRgb[0]; d[i + 1] = toneRgb[1]; d[i + 2] = toneRgb[2];
         }
       }
-      cx.putImageData(id, 0, 0);
+      bx.putImageData(id, 0, 0);
+      c.width = 9 * qMul; c.height = 15 * qMul;
+      cx.save();
+      cx.scale(qMul, qMul);
+      cx.imageSmoothingEnabled = detail >= 1;
+      cx.drawImage(baseC, 0, 0, 9, 15);
+      if (detail >= 1) {
+        cx.globalCompositeOperation = 'source-atop';
+        const lGrad = cx.createLinearGradient(0, 0, 9, 0);
+        lGrad.addColorStop(0, 'rgba(255,255,255,0.22)');
+        lGrad.addColorStop(0.6, 'rgba(0,0,0,0)');
+        lGrad.addColorStop(1, 'rgba(0,0,0,0.34)');
+        cx.fillStyle = lGrad;
+        cx.fillRect(0, 0, 9, 15);
+        // Glossy leather boot stripe + white midsole & cleat studs
+        cx.fillStyle = 'rgba(255,255,255,0.45)';
+        cx.fillRect(1.5, 11.4, 6, 0.7);
+        if (detail >= 2) {
+          cx.fillStyle = '#e2e8f0';
+          cx.fillRect(0.5, 14.1, 8, 0.8);
+          cx.fillStyle = 'rgba(255,255,255,0.6)';
+          cx.fillRect(2.2, 10.2, 2.6, 0.6);
+        }
+      }
+      cx.restore();
     } else if (kind === 'head') {
-      c.width = 21; c.height = 21;
-      cx.drawImage(previewImgs.head, 0, 0, 21, 21);
-      const id = cx.getImageData(0, 0, 21, 21);
+      const baseC = document.createElement('canvas');
+      baseC.width = 21; baseC.height = 21;
+      const bx = baseC.getContext('2d');
+      bx.drawImage(previewImgs.head, 0, 0, 21, 21);
+      const id = bx.getImageData(0, 0, 21, 21);
       const d = id.data;
+      const eyePts = [];
+      let minX = 21, maxX = 0, minY = 21, maxY = 0;
       for (let i = 0; i < d.length; i += 4) {
         if (d[i + 3] === 0) continue;
+        const pIdx = i / 4;
+        const px = pIdx % 21, py = (pIdx / 21) | 0;
+        if (px < minX) minX = px; if (px > maxX) maxX = px;
+        if (py < minY) minY = py; if (py > maxY) maxY = py;
         const R = d[i], G = d[i + 1], B = d[i + 2];
-        // Keep pure eye white (255,252,245) 100% intact; only recolor skin pixels!
-        if (R > 225 && G > 225 && B > 225) continue;
+        if (R > 225 && G > 225 && B > 225) {
+          eyePts.push({ x: px, y: py });
+          continue;
+        }
         d[i] = toneRgb[0]; d[i + 1] = toneRgb[1]; d[i + 2] = toneRgb[2];
       }
-      cx.putImageData(id, 0, 0);
+      bx.putImageData(id, 0, 0);
+      c.width = 21 * qMul; c.height = 21 * qMul;
+      cx.save();
+      cx.scale(qMul, qMul);
+      cx.imageSmoothingEnabled = detail >= 1;
+      if (detail >= 2 && maxX > minX && maxY > minY) {
+        // Pure smooth vector head contour (zero staircase edges) + realistic skin shading & eyes
+        const hW = Math.max(10, (maxX - minX) + 1.2);
+        const hH = Math.max(10, (maxY - minY) + 1.0);
+        const hX = Math.max(1, minX - 0.1);
+        const hY = Math.max(1, minY);
+        cx.save();
+        cx.beginPath();
+        cx.roundRect ? cx.roundRect(hX, hY, hW, hH, Math.min(hW, hH) * 0.36) : cx.rect(hX, hY, hW, hH);
+        cx.clip();
+        cx.fillStyle = `rgb(${toneRgb[0]},${toneRgb[1]},${toneRgb[2]})`;
+        cx.fillRect(0, 0, 21, 21);
+        // Subtle jawline chin shadow & cheekbone warmth
+        const hGrad = cx.createRadialGradient(hX + hW * 0.36, hY + hH * 0.32, 1.5, hX + hW * 0.5, hY + hH * 0.52, hW * 0.72);
+        hGrad.addColorStop(0, 'rgba(255,255,255,0.24)');
+        hGrad.addColorStop(0.65, 'rgba(0,0,0,0)');
+        hGrad.addColorStop(1, 'rgba(0,0,0,0.34)');
+        cx.fillStyle = hGrad;
+        cx.fillRect(0, 0, 21, 21);
+        // Expressive smirk & nose shadow
+        cx.strokeStyle = 'rgba(69, 26, 3, 0.45)';
+        cx.lineWidth = 0.6;
+        cx.beginPath();
+        cx.moveTo(hX + hW * 0.52, hY + hH * 0.76);
+        cx.quadraticCurveTo(hX + hW * 0.66, hY + hH * 0.80, hX + hW * 0.76, hY + hH * 0.73);
+        cx.stroke();
+        // Vector clean white sclera ovals + iris + pupil + catchlight + brow
+        if (eyePts.length > 0) {
+          const leftGroup = eyePts.filter(p => p.x <= 13);
+          const rightGroup = eyePts.filter(p => p.x > 13);
+          const drawVecEye = (pts) => {
+            if (!pts.length) return;
+            const avgX = pts.reduce((s, p) => s + p.x + 0.5, 0) / pts.length;
+            const avgY = pts.reduce((s, p) => s + p.y + 0.5, 0) / pts.length;
+            cx.fillStyle = 'rgba(244, 114, 114, 0.16)';
+            cx.beginPath();
+            cx.ellipse(avgX, avgY + 2.8, 1.9, 0.9, 0, 0, Math.PI * 2);
+            cx.fill();
+            // Smooth white sclera oval
+            cx.fillStyle = '#f8fafc';
+            cx.beginPath();
+            cx.ellipse(avgX, avgY, 1.55, 1.85, 0, 0, Math.PI * 2);
+            cx.fill();
+            const irisCol = (isAnime && anObj.id === 'gojo') ? '#38bdf8' : (isAnime && (anObj.id === 'goku' || anObj.id === 'naruto') ? '#2563eb' : '#1e293b');
+            cx.fillStyle = irisCol;
+            cx.beginPath();
+            cx.arc(avgX + 0.25, avgY + 0.1, 1.0, 0, Math.PI * 2);
+            cx.fill();
+            cx.fillStyle = '#09090b';
+            cx.beginPath();
+            cx.arc(avgX + 0.3, avgY + 0.15, 0.48, 0, Math.PI * 2);
+            cx.fill();
+            cx.fillStyle = '#ffffff';
+            cx.beginPath();
+            cx.arc(avgX - 0.15, avgY - 0.35, 0.34, 0, Math.PI * 2);
+            cx.fill();
+            cx.strokeStyle = 'rgba(24, 24, 27, 0.72)';
+            cx.lineWidth = 0.6;
+            cx.beginPath();
+            cx.moveTo(avgX - 1.2, avgY - 2.0);
+            cx.lineTo(avgX + 1.3, avgY - 1.8);
+            cx.stroke();
+          };
+          drawVecEye(leftGroup);
+          drawVecEye(rightGroup);
+        }
+        cx.restore();
+      } else {
+        cx.drawImage(baseC, 0, 0, 21, 21);
+        if (detail >= 1) {
+          cx.save();
+          cx.globalCompositeOperation = 'source-atop';
+          const hGrad = cx.createRadialGradient(8.5, 7.5, 1.5, 10.5, 11, 11);
+          hGrad.addColorStop(0, 'rgba(255,255,255,0.22)');
+          hGrad.addColorStop(0.65, 'rgba(0,0,0,0)');
+          hGrad.addColorStop(1, 'rgba(0,0,0,0.30)');
+          cx.fillStyle = hGrad;
+          cx.fillRect(0, 0, 21, 21);
+          if (eyePts.length > 0) {
+            const leftGroup = eyePts.filter(p => p.x <= 13);
+            const rightGroup = eyePts.filter(p => p.x > 13);
+            const drawRealEye = (pts) => {
+              if (!pts.length) return;
+              const avgX = pts.reduce((s, p) => s + p.x + 0.5, 0) / pts.length;
+              const avgY = pts.reduce((s, p) => s + p.y + 0.5, 0) / pts.length;
+              const irisCol = (isAnime && anObj.id === 'gojo') ? '#38bdf8' : (isAnime && (anObj.id === 'goku' || anObj.id === 'naruto') ? '#2563eb' : '#1e293b');
+              cx.fillStyle = irisCol;
+              cx.beginPath();
+              cx.arc(avgX + 0.25, avgY + 0.1, 0.75, 0, Math.PI * 2);
+              cx.fill();
+              cx.fillStyle = '#09090b';
+              cx.beginPath();
+              cx.arc(avgX + 0.3, avgY + 0.15, 0.45, 0, Math.PI * 2);
+              cx.fill();
+              cx.fillStyle = '#ffffff';
+              cx.beginPath();
+              cx.arc(avgX - 0.1, avgY - 0.35, 0.32, 0, Math.PI * 2);
+              cx.fill();
+            };
+            drawRealEye(leftGroup);
+            drawRealEye(rightGroup);
+          }
+          cx.restore();
+        }
+      }
       if (isAnime) {
         drawAnimeHeadRetro(10.5, 11, 0, anObj.id, 1, cx, 'face');
       }
+      cx.restore();
     } else if (kind === 'hair') {
-      c.width = 39; c.height = 39;
-      // Neck pivot at (19.5, 33) -> head center sits at (19.5, 23) leaving 23px clear sky above center!
+      c.width = 39 * qMul; c.height = 39 * qMul;
+      cx.save();
+      cx.scale(qMul, qMul);
+      cx.imageSmoothingEnabled = detail >= 1;
       if (isAnime) {
         drawAnimeHeadRetro(19.5, 23, 0, anObj.id, 1, cx, 'hair');
       } else if (hr === 'clasico') {
@@ -7744,21 +8373,37 @@
         const td = tid.data;
         for (let i = 0; i < td.length; i += 4) {
           if (td[i + 3] === 0) continue;
-          td[i] = 69; td[i + 1] = 26; td[i + 2] = 3; // rich natural dark hair brown
+          td[i] = 69; td[i + 1] = 26; td[i + 2] = 3;
         }
         tx.putImageData(tid, 0, 0);
         cx.drawImage(tmp, 9, 13);
       } else {
         drawCustomHair(19.5, 23, 0, hr, cx);
       }
+      if (detail >= 1) {
+        cx.save();
+        cx.globalCompositeOperation = 'source-atop';
+        const hairLight = cx.createRadialGradient(17, 14, 1, 19.5, 20, 15);
+        hairLight.addColorStop(0, 'rgba(255,255,255,0.28)');
+        hairLight.addColorStop(0.55, 'rgba(255,255,255,0)');
+        hairLight.addColorStop(1, 'rgba(0,0,0,0.26)');
+        cx.fillStyle = hairLight;
+        cx.fillRect(0, 0, 39, 39);
+        cx.restore();
+      }
       if (av !== 'ninguno') {
         cx.save();
+        if (detail >= 2) {
+          cx.shadowColor = 'rgba(250, 204, 21, 0.75)';
+          cx.shadowBlur = 4;
+        }
         cx.font = '12px system-ui, sans-serif';
         cx.textAlign = 'center';
         cx.textBaseline = 'middle';
         cx.fillText(av, 19.5, 6);
         cx.restore();
       }
+      cx.restore();
     }
 
     _c2PartCanvasCache.set(cacheKey, c);
@@ -7774,12 +8419,14 @@
     }
     if (glMap.has(key)) return glMap.get(key);
     const gl = glw.H;
+    const g = getGraphicsPreset();
+    const flt = g.mul >= 2 ? gl.LINEAR : gl.NEAREST;
     const tex = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, tex);
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, canvas);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, flt);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, flt);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     glMap.set(key, tex);
@@ -7801,13 +8448,20 @@
       const tname = inst && inst.type && inst.type.name;
       const kind = C2_PART_KINDS[tname];
       if (!kind || !inst.Hb) return null;
+      const gPreset = getGraphicsPreset();
+      if (kind === 'ball' || kind === 'goal0' || kind === 'goal1' || kind === 'stadium') {
+        if (gPreset.detail < 1) return null;
+        const baked = getBakedC2PartCanvas(kind, null, 0, gPreset);
+        if (!baked) return null;
+        return { kind, baked, key: `${gPreset.id}_${kind}` };
+      }
       const sl = resolveC2RagdollSlot(inst);
       if (!sl) return null;
       const look = getResolvedLookForSlot(sl.team, sl.slot);
       if (!look) return null;
-      const baked = getBakedC2PartCanvas(kind, look, sl.team);
+      const baked = getBakedC2PartCanvas(kind, look, sl.team, gPreset);
       if (!baked) return null;
-      return { kind, baked, key: `${kind}_${sl.team}_${look.an}_${look.st}_${look.js}_${look.sh}_${look.hr}_${look.av}_${(look.t0s||[]).join(',')}_${(look.t0p||[]).join(',')}` };
+      return { kind, baked, key: `${gPreset.id}_${kind}_${sl.team}_${look.an}_${look.st}_${look.js}_${look.sh}_${look.hr}_${look.av}_${(look.t0s||[]).join(',')}_${(look.t0p||[]).join(',')}` };
     };
 
     if (typeof origSe === 'function') {
@@ -7923,15 +8577,17 @@
   }
 
   function drawBakedLookPreview(cx, yOffset, scale, look, teamIdx) {
-    const legC = getBakedC2PartCanvas('leg', look, teamIdx);
-    const bodyC = getBakedC2PartCanvas('body', look, teamIdx);
-    const armC = getBakedC2PartCanvas('arm', look, teamIdx);
-    const headC = getBakedC2PartCanvas('head', look, teamIdx);
-    const hairC = getBakedC2PartCanvas('hair', look, teamIdx);
+    const g = getGraphicsPreset();
+    const legC = getBakedC2PartCanvas('leg', look, teamIdx, g);
+    const bodyC = getBakedC2PartCanvas('body', look, teamIdx, g);
+    const armC = getBakedC2PartCanvas('arm', look, teamIdx, g);
+    const headC = getBakedC2PartCanvas('head', look, teamIdx, g);
+    const hairC = getBakedC2PartCanvas('hair', look, teamIdx, g);
     octx.save();
     octx.translate(cx, yOffset);
     octx.scale(scale, scale);
-    octx.imageSmoothingEnabled = false;
+    octx.imageSmoothingEnabled = g.mul >= 2;
+    if (octx.imageSmoothingQuality !== undefined) octx.imageSmoothingQuality = g.mul >= 3 ? 'high' : 'medium';
     if (legC) {
       octx.drawImage(legC, -9, 14, 9, 15);
       octx.drawImage(legC, 1, 14, 9, 15);
@@ -8104,8 +8760,6 @@
   function renderTeamDrawOverlay(rt, now) {
     const td = state.teamDrawAnim;
     if (!td || now >= td.until) return;
-    const lwD = overlay.width || 700;
-    const lhD = overlay.height || 400;
     const isPick = td.stage === 'pick';
     const elapsedD = Math.max(0, now - td.startedAt);
     const durD = Math.max(800, td.until - td.startedAt);
@@ -8115,8 +8769,7 @@
       td.thudPlayed = true;
     }
     octx.save();
-    octx.scale(lwD / 700, lhD / 400);
-    octx.imageSmoothingEnabled = false;
+    octx.imageSmoothingEnabled = getGraphicsPreset().mul >= 2;
     if (previewImgs.selecaoBack && previewImgs.selecaoBack.complete && previewImgs.selecaoBack.naturalWidth) {
       octx.drawImage(previewImgs.selecaoBack, 0, 0, 700, 400);
     }
@@ -8229,8 +8882,14 @@
   function renderOverlay(now) {
     const rt = ensureRuntime();
     syncOverlayRect();
-    octx.imageSmoothingEnabled = false;
+    octx.setTransform(1, 0, 0, 1, 0, 0);
     octx.clearRect(0, 0, overlay.width, overlay.height);
+    const gOv = getGraphicsPreset();
+    octx.imageSmoothingEnabled = gOv.mul >= 2;
+    if (octx.imageSmoothingQuality !== undefined) octx.imageSmoothingQuality = gOv.mul >= 3 ? 'high' : 'medium';
+    const baseOvW = (rt && rt.O) ? rt.O : 700;
+    const baseOvH = (rt && rt.N) ? rt.N : 400;
+    octx.setTransform(overlay.width / baseOvW, 0, 0, overlay.height / baseOvH, 0, 0);
     if (!rt || !rt.ja) return;
 
     // Hard preStart guard: NEVER allow entering partita before Country Selection & Group Showcase finish!
@@ -8304,11 +8963,8 @@
 
     if (rt.ja.name === 'titolo' && state.tournament && state.tournament.overlayOpen) {
       const t = state.tournament;
-      const lw = overlay.width || 700;
-      const lh = overlay.height || 400;
       octx.save();
-      octx.scale(lw / 700, lh / 400);
-      octx.imageSmoothingEnabled = false;
+      octx.imageSmoothingEnabled = getGraphicsPreset().mul >= 2;
       const pxBg = (previewImgs.selecaoBack && previewImgs.selecaoBack.complete && previewImgs.selecaoBack.naturalWidth)
         ? getPixelatedBg('selecao', previewImgs.selecaoBack, 233, 133)
         : getPixelatedBg('arena', previewImgs.arenaBg, 175, 100);
@@ -8589,11 +9245,8 @@
         hostStartOnlineMatch();
         return;
       }
-      const lw = overlay.width || 700;
-      const lh = overlay.height || 400;
       octx.save();
-      octx.scale(lw / 700, lh / 400);
-      octx.imageSmoothingEnabled = false;
+      octx.imageSmoothingEnabled = getGraphicsPreset().mul >= 2;
       const isPerfil = state.hubTab === 'perfil';
       const isTorneo = state.hubTab === 'torneo';
       const pxBg = isPerfil
@@ -9262,6 +9915,14 @@
           null,
           isAnime ? anObj.t0s : null
         );
+        const gPerf = getGraphicsPreset();
+        drawGamePixelBtn(
+          `ia: ${gPerf.label}`,
+          478, 308, 190, 34,
+          gPerf.color,
+          gPerf.bg,
+          '#ffffff'
+        );
       }
 
       if (state.statusMsg && state.statusUntil > 0 && now < state.statusUntil) {
@@ -9387,6 +10048,28 @@
       const p2Edit = state.editingField === 'p2name';
       const p2Cur = p2Edit && (((now / 420) | 0) % 2 === 0) ? '_' : '';
       drawGameBtn(`NOMBRE J2: ${state.p2Name}${p2Cur}`, 514, 176, 170, 34, p2Edit ? 'rgba(113, 63, 18, 0.92)' : null, '#fde047');
+      // 3-Level AI Realistic Graphics selector in AJUSTES right column
+      const gSet = getGraphicsPreset();
+      octx.save();
+      octx.fillStyle = gSet.bg;
+      octx.strokeStyle = gSet.color;
+      octx.lineWidth = 2;
+      octx.beginPath();
+      octx.roundRect ? octx.roundRect(514, 220, 170, 44, 5) : octx.rect(514, 220, 170, 44);
+      octx.fill();
+      octx.stroke();
+      octx.textAlign = 'center';
+      octx.textBaseline = 'middle';
+      octx.fillStyle = '#cbd5e1';
+      octx.font = '800 8px system-ui, sans-serif';
+      octx.fillText('IA GRAFICOS REALISTA', 599, 231);
+      octx.fillStyle = gSet.color;
+      octx.font = '900 11px system-ui, sans-serif';
+      octx.fillText(gSet.label, 599, 244);
+      octx.fillStyle = '#f8fafc';
+      octx.font = '700 8px system-ui, sans-serif';
+      octx.fillText(gSet.short, 599, 256);
+      octx.restore();
       if (state.animeGalleryOpen) {
         renderAnimeGalleryModal(now);
       }
@@ -9472,6 +10155,72 @@
       const p2Bodies = getTeamBodies(1);
       const activeP1 = state.camMode === 'jugador' ? getCameraPlayerBody(0) : getActivePlayerBody(0);
       const activeP2 = getActivePlayerBody(1);
+
+      // AI Realistic Stadium Environment Engine (HD PRO 2X & ULTRA REALISTA 3X)
+      const gMatch = getGraphicsPreset();
+      if (gMatch.detail >= 1) {
+        const Wp = 700 * (state.pitchScale || 1);
+        octx.save();
+        // Volumetric stadium floodlight beams in ULTRA REALISTA (detail >= 2)
+        if (gMatch.detail >= 2) {
+          octx.globalCompositeOperation = 'screen';
+          const drawSpot = (lx) => {
+            const gBeam = octx.createRadialGradient(lx, 24, 12, lx + 30, 210, 270);
+            gBeam.addColorStop(0, 'rgba(254, 249, 195, 0.10)');
+            gBeam.addColorStop(0.65, 'rgba(186, 230, 253, 0.03)');
+            gBeam.addColorStop(1, 'rgba(0,0,0,0)');
+            octx.fillStyle = gBeam;
+            octx.beginPath();
+            octx.moveTo(lx - 24, 16);
+            octx.lineTo(lx + 24, 16);
+            octx.lineTo(lx + 170, 360);
+            octx.lineTo(lx - 150, 360);
+            octx.closePath();
+            octx.fill();
+          };
+          drawSpot(Math.round(Wp * 0.24));
+          drawSpot(Math.round(Wp * 0.76));
+          octx.globalCompositeOperation = 'source-over';
+        }
+
+        // Dynamic 3D ground contact shadows under all players & soccer ball
+        const groundY = 357;
+        const drawContactShadow = (ox, oy, baseRx) => {
+          const h = clamp(groundY - oy, 0, 230);
+          const ratio = Math.max(0.25, 1 - h / 250);
+          octx.fillStyle = `rgba(2, 6, 23, ${(0.44 * ratio).toFixed(2)})`;
+          octx.beginPath();
+          octx.ellipse(ox, groundY + 1, baseRx * ratio, Math.max(2.2, 4.4 * ratio), 0, 0, Math.PI * 2);
+          octx.fill();
+        };
+        for (let i = 0; i < p1Bodies.length; i++) drawContactShadow(p1Bodies[i].x, p1Bodies[i].y + 22, 16);
+        for (let i = 0; i < p2Bodies.length; i++) drawContactShadow(p2Bodies[i].x, p2Bodies[i].y + 22, 16);
+        const mBall = state.types['t1'] && state.types['t1'].i && state.types['t1'].i[0];
+        if (mBall) {
+          drawContactShadow(mBall.x, mBall.y + 8, 12);
+          if (gMatch.detail >= 2) {
+            _ballTrail.push({ x: mBall.x, y: mBall.y });
+            if (_ballTrail.length > 6) _ballTrail.shift();
+            if (_ballTrail.length >= 2) {
+              const lastPt = _ballTrail[_ballTrail.length - 1];
+              const prevPt = _ballTrail[_ballTrail.length - 2];
+              if (Math.hypot(lastPt.x - prevPt.x, lastPt.y - prevPt.y) > 4.5) {
+                for (let t = 0; t < _ballTrail.length - 1; t++) {
+                  const ptT = _ballTrail[t];
+                  const frac = (t + 1) / _ballTrail.length;
+                  octx.fillStyle = `rgba(255, 255, 255, ${(0.18 * frac).toFixed(2)})`;
+                  octx.beginPath();
+                  octx.arc(ptT.x, ptT.y, 4 + 5 * frac, 0, Math.PI * 2);
+                  octx.fill();
+                }
+              }
+            }
+          }
+        }
+        octx.restore();
+      } else if (_ballTrail.length) {
+        _ballTrail.length = 0;
+      }
       const renderSlotLook = (teamIdx, slotIdx, look) => {
         if (!look) return;
         const bodies = teamIdx === 0 ? p1Bodies : p2Bodies;
@@ -10087,4 +10836,5 @@
       }
     }, 350);
   }
+  setTimeout(() => applyGraphicsEngine(true), 200);
 })();
