@@ -2912,7 +2912,12 @@
           const idx = Math.floor((pt.y - 114) / 46);
           const item = list[idx];
           if (item && item.status === 'lobby') {
-            connectWs(() => sendWs({ type: 'join_auto_tournament', tid: item.tid, playerName: state.playerName, look: getMyLook() }));
+            if (state.netKind === 'p2p' && item._fbCode) {
+              state.hubTab = 'sala';
+              joinRoomByCode(item._fbCode);
+            } else {
+              connectWs(() => sendWs({ type: 'join_auto_tournament', tid: item.tid, playerName: state.playerName, look: getMyLook() }));
+            }
             return;
           }
         }
@@ -2923,6 +2928,7 @@
             finishInlineEdit();
             const code = (state.joinCodeInput || '').trim().toUpperCase();
             if (code.length < 4) setStatusMsg('ingresa 4 letras del torneo', true);
+            else if (state.netKind === 'p2p') { state.hubTab = 'sala'; joinRoomByCode(code); }
             else connectWs(() => sendWs({ type: 'join_auto_tournament', code, playerName: state.playerName, look: getMyLook() }));
           }
           return;
@@ -2961,6 +2967,15 @@
         }
         if (pt.y >= 236 && pt.y <= 278) {
           saveSettings();
+          if (state.netKind === 'p2p') {
+            if (state.tournamentIdx === 0) state.tournamentIdx = 2;
+            enforceTournamentRoundsCap();
+            state.isPublicRoom = state.friendCupPublic;
+            state.hubTab = 'sala';
+            startP2PHost();
+            setStatusMsg('copa p2p publicada en vivo');
+            return;
+          }
           connectWs(() => sendWs({
             type: 'create_auto_tournament',
             size: state.friendCupSize,
@@ -3915,6 +3930,22 @@
           }
         }
         state.publicRooms = list;
+        if (state.netKind === 'p2p' && !state.activeAutoCup) {
+          state.autoTournaments = list
+            .filter((r) => r.cfg && r.cfg.tn && r.cfg.tn !== 'off')
+            .map((r) => ({
+              tid: 'FB_' + r.code,
+              code: r.code,
+              title: `${String(r.hostName || 'COPA').toUpperCase()} · TORNEO`,
+              isGameHosted: false,
+              isPublic: true,
+              playersCount: r.players || 1,
+              targetSize: r.maxPlayers || 4,
+              phasePreview: r.cfgLabel || 'copa en vivo',
+              status: (r.players || 1) >= (r.maxPlayers || 4) ? 'playing' : 'lobby',
+              _fbCode: r.code
+            }));
+        }
       })
       .catch(() => { });
   }
@@ -5220,6 +5251,55 @@
         state.tournament = null;
         return;
       }
+      if (!td.is2p && normD.x >= 412 && normD.x <= 558 && normD.y >= 10 && normD.y <= 42) {
+        const t = state.tournament;
+        const myN = td.myNation || (t && t.p1Nation) || '';
+        const cand = TOURNAMENT_NATIONS.filter((n) => n !== myN && n !== td.oppName);
+        const newOpp = cand.length ? cand[Math.floor(Math.random() * cand.length)] : 'BRASIL';
+        const oldOpp = td.oppName;
+        const newOppFlag = resolveFlagIdxForName(newOpp, t);
+        if (t && t.active) {
+          if (Array.isArray(t.groups)) {
+            for (const grp of t.groups) {
+              for (const rw of grp.rows) {
+                if (rw.name === oldOpp) rw.name = newOpp;
+                else if (rw.name === newOpp && oldOpp) rw.name = oldOpp;
+              }
+            }
+          }
+          if (Array.isArray(t.bracket)) {
+            for (const pr of t.bracket) {
+              if (pr.a === oldOpp) pr.a = newOpp;
+              else if (pr.a === newOpp && oldOpp) pr.a = oldOpp;
+              if (pr.b === oldOpp) pr.b = newOpp;
+              else if (pr.b === newOpp && oldOpp) pr.b = oldOpp;
+            }
+          }
+          t.oppName = newOpp;
+          if (!t.teamFlags) t.teamFlags = {};
+          t.teamFlags[String(newOpp).toUpperCase()] = newOppFlag;
+        }
+        td.oppName = newOpp;
+        td.oppNation = newOpp;
+        td.oppFlagIdx = newOppFlag;
+        td.finalSlot = newOppFlag % NATIVE_FLAGS.length;
+        if (Array.isArray(td.steps) && td.steps.length) td.steps[td.steps.length - 1] = td.finalSlot;
+        playGameSound('171697__nenadsimic__menu-selection-click', -2);
+        showInGameToast(`🎲 RIVAL RANDOM: ${newOpp}`, 1500);
+        return;
+      }
+      const lockRivalRouletteTarget = () => {
+        const t = state.tournament;
+        const rivalNm = (t && t.oppName) || td.oppName || 'RIVAL';
+        const oppF = resolveFlagIdxForName(rivalNm, t);
+        td.oppName = rivalNm;
+        td.oppNation = rivalNm;
+        td.oppFlagIdx = oppF;
+        td.finalSlot = oppF % NATIVE_FLAGS.length;
+        if (Array.isArray(td.steps) && td.steps.length) {
+          td.steps[td.steps.length - 1] = td.finalSlot;
+        }
+      };
       let pickedFlag = -1;
       for (let fi = 0; fi < NATIVE_FLAGS.length; fi++) {
         const col = fi % 7, row = Math.floor(fi / 7);
@@ -5241,6 +5321,7 @@
         } else {
           if (curWho === 2) td.p2Picked = true;
           else td.p1Picked = true;
+          lockRivalRouletteTarget();
           td.stage = 'spin';
           td.startedAt = performance.now();
           td.until = performance.now() + 1450;
@@ -5265,6 +5346,7 @@
             applyLocalCountrySelection(1, td.p1FlagIdx % NATIVE_FLAGS.length);
             td.p1Picked = true;
           }
+          lockRivalRouletteTarget();
           td.stage = 'spin';
           td.startedAt = performance.now();
           td.until = performance.now() + 1400;
@@ -8759,20 +8841,24 @@
     }
   }
 
-  // Dynamic trailing cloth physics (capes, cloaks, belts, haori tails, ribbons) reacting to player velocity
+  // Body-locked trailing cloth physics (capes, haoris, belts, ribbons) rotated & anchored directly onto C2 torso
   function drawPlayerClothPhysics(b, animeId, jerseyStyle, bodyRgb, now) {
-    if (!b) return;
+    if (!b || !b.visible) return;
     const hasCustomFlow = !animeId || animeId === 'none';
-    if (typeof b._prevX !== 'number') {
+    if (typeof b._prevX !== 'number' || Math.hypot(b.x - b._prevX, b.y - b._prevY) > 38) {
       b._prevX = b.x; b._prevY = b.y;
       b._lagX = 0; b._lagY = 0;
     }
-    const vx = clamp(b.x - b._prevX, -18, 18);
-    const vy = clamp(b.y - b._prevY, -18, 18);
+    const wx = clamp(b.x - b._prevX, -14, 14);
+    const wy = clamp(b.y - b._prevY, -14, 14);
     b._prevX = b.x; b._prevY = b.y;
-    const breeze = Math.sin((now || 0) * 0.011 + (b.uid || 1)) * 1.4;
-    b._lagX = b._lagX * 0.72 + (-vx * 2.1 - Math.sin(b.q || 0) * 5 + breeze) * 0.28;
-    b._lagY = b._lagY * 0.72 + (-vy * 1.9 + 5) * 0.28;
+    const q = b.q || 0;
+    const cosQ = Math.cos(-q), sinQ = Math.sin(-q);
+    const lvx = wx * cosQ - wy * sinQ;
+    const lvy = wx * sinQ + wy * cosQ;
+    const breeze = Math.sin((now || 0) * 0.011 + (b.uid || 1)) * 1.1;
+    b._lagX = clamp(b._lagX * 0.72 + (-lvx * 1.35 + breeze) * 0.28, -5.2, 5.2);
+    b._lagY = clamp(b._lagY * 0.72 + (-lvy * 1.15 + 1.8) * 0.28, -2.0, 4.5);
 
     const tailColMap = {
       saitama: ['#f8fafc', '#dc2626'],
@@ -8796,20 +8882,54 @@
       : (bodyRgb ? [rgbToHex(bodyRgb), '#facc15'] : null);
     if (!cols) return;
 
+    const facing = (b.width || 1) < 0 ? -1 : 1;
+    const scX = Math.abs(b.width || 27) / 27;
+    const scY = Math.abs(b.height || 33) / 33;
+    const cxOff = (0.5 - (typeof b.Xb === 'number' ? b.Xb : 0.5)) * 27;
+    const cyOff = (0.5 - (typeof b.Yb === 'number' ? b.Yb : 0.5)) * 33;
+    const isCape = animeId === 'saitama' || animeId === 'levi' || animeId === 'tanjiro' || animeId === 'gojo' || animeId === 'ichigo';
+
     octx.save();
     octx.translate(b.x, b.y);
-    const isCape = animeId === 'saitama' || animeId === 'levi' || animeId === 'tanjiro';
-    const segCount = isCape ? 4 : 3;
-    const baseW = isCape ? 12 : 5;
-    for (let s = 1; s <= segCount; s++) {
-      const f = s / segCount;
-      const ox = b._lagX * f * 1.15 - (b.q || 0) * 6 * f;
-      const oy = (isCape ? -4 : 2) + b._lagY * f * 1.05 + f * (isCape ? 12 : 7);
-      const sw = Math.max(2, baseW * (1 - f * 0.35));
-      octx.fillStyle = (s % 2 === 1) ? cols[0] : cols[1];
-      octx.globalAlpha = 0.88 - f * 0.25;
-      octx.fillRect(Math.round(ox - sw / 2), Math.round(oy), Math.round(sw), isCape ? 6 : 4);
-    }
+    octx.rotate(q);
+    octx.scale(scX, scY);
+    octx.translate(cxOff, cyOff);
+
+    const ax = -facing * (isCape ? 8.5 : 7.5);
+    const ay = isCape ? -11.5 : 2.5;
+    const drop = isCape ? 20 : 9.5;
+    const trail = clamp(-facing * (isCape ? 5.5 : 3.5) + b._lagX, -9.5, 9.5);
+    const dip = clamp(b._lagY, -2.0, 4.5);
+
+    // Draw one continuous stitched cloth polygon directly pinned onto torso back/waist (zero detached blocks!)
+    octx.fillStyle = cols[0];
+    octx.globalAlpha = 0.92;
+    octx.beginPath();
+    octx.moveTo(ax, ay);
+    octx.lineTo(ax + facing * 3.2, ay);
+    octx.quadraticCurveTo(
+      ax + trail * 0.65 + facing * 1.5,
+      ay + drop * 0.55 + dip * 0.5,
+      ax + trail + facing * (isCape ? 3.5 : 2.2),
+      ay + drop + dip
+    );
+    octx.lineTo(ax + trail - facing * (isCape ? 3.2 : 1.4), ay + drop + dip);
+    octx.quadraticCurveTo(
+      ax + trail * 0.45 - facing * 1.5,
+      ay + drop * 0.5 + dip * 0.4,
+      ax,
+      ay + 2.5
+    );
+    octx.closePath();
+    octx.fill();
+
+    // Accent trim ribbon stitched onto lower hem of cape/sash
+    octx.strokeStyle = cols[1];
+    octx.lineWidth = isCape ? 1.8 : 1.4;
+    octx.beginPath();
+    octx.moveTo(ax + trail - facing * (isCape ? 2.8 : 1.1), ay + drop + dip - 0.8);
+    octx.lineTo(ax + trail + facing * (isCape ? 3.1 : 1.8), ay + drop + dip - 0.8);
+    octx.stroke();
     octx.restore();
   }
 
@@ -9009,8 +9129,16 @@
     const titleHdr = isPick
       ? (td.is2p ? `paso ${td.pickWho === 2 ? '2/2' : '1/2'} · elige pais: ${td.pickWho === 2 ? p2Lbl : p1Lbl}` : `${td.cupName} · elige tu pais`)
       : `${td.cupName} · sorteo de grupos`;
-    drawGamePixelText(titleHdr, isPick ? 305 : 350, 18, 0.64, 'center', td.pickWho === 2 && isPick ? '#fca5a5' : '#facc15');
+    drawGamePixelText(titleHdr, isPick ? (td.is2p ? 295 : 210) : 350, 18, 0.60, 'center', td.pickWho === 2 && isPick ? '#fca5a5' : '#facc15');
     if (isPick) {
+      if (!td.is2p) {
+        octx.fillStyle = 'rgba(30, 58, 138, 0.88)';
+        octx.fillRect(412, 12, 150, 26);
+        octx.strokeStyle = '#38bdf8';
+        octx.lineWidth = 2;
+        octx.strokeRect(412, 12, 150, 26);
+        drawGamePixelText('rival random', 487, 19, 0.42, 'center', '#fde047');
+      }
       octx.fillStyle = 'rgba(127, 29, 29, 0.86)';
       octx.fillRect(572, 12, 110, 26);
       octx.strokeStyle = '#f87171';
@@ -9083,16 +9211,18 @@
       drawGamePixelText(`${p2Lbl.slice(0, 9)}: ${td.p2Nation.slice(0, 8)}`, 508, 304, 0.42, 'right', td.pickWho === 2 && isPick ? '#fde047' : '#fca5a5');
     } else {
       const boxHead = isPick
-        ? `toca una bandera o confirma (${td.myNation})`
+        ? `tu seleccion: ${td.myNation} · rival: ${td.oppName}`
         : (locked
-          ? (spinGrp ? `¡grupo ${spinGrp} sorteado!` : '¡sorteo listo!')
-          : (spinGrp ? `sorteando grupo: grupo ${spinGrp}...` : 'sorteando llaves...'));
-      drawGamePixelText(boxHead, 350, 268, 0.50, 'center', '#fde047');
-      drawTeamFlag(td.myClub, 130, 294, 64, 40, isPick ? td.p1FlagIdx : (locked ? td.p1FlagIdx : activeSlot), null);
-      drawGamePixelText(`${td.myClub} (${td.myNation.slice(0, 7)})`, 204, 304, 0.48, 'left', '#93c5fd');
+          ? (spinGrp ? `¡rival ${td.oppName} · grupo ${spinGrp}!` : `¡rival: ${td.oppName}!`)
+          : (spinGrp ? `sorteando rival y grupo ${spinGrp}...` : 'sorteando rival...'));
+      drawGamePixelText(boxHead, 350, 268, 0.48, 'center', '#fde047');
+      drawTeamFlag(td.myClub, 130, 294, 64, 40, td.p1FlagIdx, null);
+      drawGamePixelText(`${td.myClub} (${td.myNation.slice(0, 7)})`, 204, 304, 0.46, 'left', '#93c5fd');
       drawGamePixelText('vs', 350, 306, 0.50, 'center', '#facc15');
-      drawTeamFlag(td.oppName, 506, 294, 64, 40, td.oppFlagIdx, null);
-      drawGamePixelText(td.oppName, 496, 304, 0.48, 'right', '#f87171');
+      const shownOppFlag = isPick ? td.oppFlagIdx : (locked ? td.oppFlagIdx : activeSlot);
+      const shownOppName = (isPick || locked) ? td.oppName : (NATIVE_FLAGS[activeSlot] ? NATIVE_FLAGS[activeSlot].name : td.oppName);
+      drawTeamFlag(shownOppName, 506, 294, 64, 40, shownOppFlag, null);
+      drawGamePixelText(shownOppName, 496, 304, 0.46, 'right', '#f87171');
     }
 
     if (isPick) {
