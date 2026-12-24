@@ -7284,76 +7284,238 @@
     } catch (_) { }
   }
 
+  function drawHairCapBase(c, baseCol, hiCol, extendBack) {
+    c.fillStyle = baseCol;
+    c.beginPath();
+    c.moveTo(-7, -4);
+    c.quadraticCurveTo(-8.5, -10.5, 0, -10.8);
+    c.quadraticCurveTo(8, -10.8, 8.2, -5.5);
+    c.lineTo(5.2, -4.8);
+    c.quadraticCurveTo(1, -6.5, -3.5, -4.5);
+    c.lineTo(-4.8, extendBack ? 6 : 2);
+    c.lineTo(-8.5, extendBack ? 6 : 2);
+    c.closePath();
+    c.fill();
+    if (hiCol) {
+      c.strokeStyle = hiCol;
+      c.lineWidth = 1.2;
+      c.beginPath();
+      c.moveTo(-5.5, -8.5);
+      c.quadraticCurveTo(0, -10, 5.5, -7.8);
+      c.stroke();
+    }
+  }
+
   function drawCustomHair(x, y, q, styleName, targetCtx) {
-    if (!styleName || styleName === 'clasico') return;
+    if (!styleName) return;
     const c = targetCtx || octx;
     c.save();
     c.translate(x, y);
     c.rotate(q || 0);
-    // Tight crown hug matching pl_capelli_pin (dx:-7..+8, dy:-10..-5; back nape dx:-9..-4, dy:-5..+5), keeping BOTH eyes (dx:-1..+9, dy:-1..+3) clear!
-    if (styleName === 'cresta') {
+    // Rich layered hair silhouettes wrapped seamlessly around skull crown & nape, keeping both eyes unobstructed
+    if (styleName === 'clasico') {
+      drawHairCapBase(c, '#451a03', '#92400e', false);
+    } else if (styleName === 'cresta') {
+      // Shaved temple fade + sculpted crimson-to-scarlet punk mohawk
+      c.fillStyle = 'rgba(15, 23, 42, 0.72)';
+      c.beginPath();
+      c.moveTo(-7.5, -4);
+      c.quadraticCurveTo(-8, -9.5, 0, -10);
+      c.quadraticCurveTo(7.5, -10, 7.8, -5.5);
+      c.lineTo(4.5, -5);
+      c.lineTo(-4.5, -4.5);
+      c.lineTo(-5, 3);
+      c.lineTo(-8.2, 3);
+      c.closePath();
+      c.fill();
       c.fillStyle = '#991b1b';
-      c.fillRect(-7, -9, 14, 3);
-      c.fillRect(-8, -7, 3, 7);
-      c.fillStyle = '#dc2626';
-      c.fillRect(-4, -14, 7, 5);
-      c.fillRect(-2, -16, 4, 3);
+      c.beginPath();
+      c.moveTo(-10, 2);
+      c.lineTo(-12, -5);
+      c.lineTo(-8, -12);
+      c.lineTo(-2, -16);
+      c.lineTo(4, -14);
+      c.lineTo(7, -8);
+      c.lineTo(3, -7);
+      c.lineTo(-5, -6);
+      c.closePath();
+      c.fill();
+      c.fillStyle = '#ef4444';
+      c.beginPath();
+      c.moveTo(-9, -4);
+      c.lineTo(-7, -11);
+      c.lineTo(-1.5, -14.8);
+      c.lineTo(3.5, -12.5);
+      c.lineTo(5.5, -8.5);
+      c.lineTo(-4, -7.5);
+      c.closePath();
+      c.fill();
+      c.fillStyle = '#fca5a5';
+      c.fillRect(-3, -14, 4, 1.4);
     } else if (styleName === 'coletas') {
+      // Rich twin-tails with bangs, upper back tail & lower trailing tail + bright twin ribbons
+      drawHairCapBase(c, '#78350f', '#b45309', false);
       c.fillStyle = '#78350f';
-      c.fillRect(-7, -10, 15, 4);
-      c.fillRect(-9, -7, 4, 8);
-      c.fillRect(-13, -4, 4, 13);
-      c.fillRect(-4, -7, 3, 5);
-      c.fillStyle = '#f43f5e';
-      c.fillRect(-12, -5, 3, 2);
-      c.fillRect(-8, -6, 3, 2);
-    } else if (styleName === 'melena') {
+      c.fillRect(5.2, -6.5, 2.5, 3);
+      // Lower flowing twin-tail
+      c.beginPath();
+      c.moveTo(-8, -5);
+      c.quadraticCurveTo(-15, -4, -14.5, 9);
+      c.quadraticCurveTo(-11.5, 11.5, -9.5, 8);
+      c.quadraticCurveTo(-9, -1, -6.5, -3);
+      c.closePath();
+      c.fill();
+      // Upper second twin-tail peeking out higher
       c.fillStyle = '#92400e';
-      c.fillRect(-7, -10, 15, 4);
-      c.fillRect(-10, -7, 5, 16);
-      c.fillRect(-7, -6, 3, 13);
-      c.fillRect(5, -7, 3, 3);
-    } else if (styleName === 'coleta') {
-      c.fillStyle = '#451a03';
-      c.fillRect(-7, -10, 15, 4);
-      c.fillRect(-9, -7, 4, 8);
-      c.fillRect(-13, -7, 4, 4);
-      c.fillRect(-15, -4, 4, 11);
-      c.fillStyle = '#facc15';
-      c.fillRect(-11, -7, 2, 3);
-    } else if (styleName === 'trenza') {
-      c.fillStyle = '#713f12';
-      c.fillRect(-7, -10, 15, 4);
-      c.fillRect(-9, -7, 4, 6);
-      c.fillRect(-11, -3, 4, 4);
-      c.fillRect(-12, 1, 4, 4);
-      c.fillRect(-11, 5, 4, 4);
-      c.fillRect(-12, 9, 3, 3);
-      c.fillStyle = '#ec4899';
-      c.fillRect(-12, 9, 3, 2);
-    } else if (styleName === 'puntas') {
-      c.fillStyle = '#facc15';
-      c.fillRect(-7, -10, 15, 4);
-      c.fillRect(-8, -7, 4, 7);
-      c.fillRect(-8, -13, 3, 4);
-      c.fillRect(-2, -14, 4, 5);
-      c.fillRect(4, -13, 4, 4);
-    } else if (styleName === 'moño') {
-      c.fillStyle = '#312e81';
-      c.fillRect(-7, -10, 15, 4);
-      c.fillRect(-8, -7, 3, 7);
-      c.fillRect(-10, -14, 7, 5);
+      c.beginPath();
+      c.moveTo(-7, -8);
+      c.quadraticCurveTo(-15, -12, -16.5, -2);
+      c.quadraticCurveTo(-14, 1, -11.5, -3);
+      c.quadraticCurveTo(-10, -7, -7, -6.5);
+      c.closePath();
+      c.fill();
+      // Sheen highlights on tails
+      c.strokeStyle = '#d97706';
+      c.lineWidth = 1;
+      c.beginPath();
+      c.moveTo(-12.5, 0); c.lineTo(-12.5, 6);
+      c.moveTo(-13.5, -7.5); c.lineTo(-14.5, -3.5);
+      c.stroke();
+      // Twin rose ribbons
       c.fillStyle = '#f43f5e';
-      c.fillRect(-10, -10, 7, 2);
-    } else if (styleName === 'retro') {
+      c.fillRect(-10.5, -6.2, 3.2, 2.4);
+      c.fillRect(-9.2, -8.8, 3, 2.2);
+    } else if (styleName === 'melena') {
+      // Luxurious long wavy layered hair cascading cleanly down back & side lock
+      drawHairCapBase(c, '#78350f', '#d97706', true);
+      c.fillStyle = '#92400e';
+      c.beginPath();
+      c.moveTo(-8.5, -6);
+      c.quadraticCurveTo(-13, 0, -12.5, 12.5);
+      c.quadraticCurveTo(-8.5, 14, -5, 11);
+      c.quadraticCurveTo(-4, 2, -4.5, -5);
+      c.closePath();
+      c.fill();
+      // Soft front side-lock framing temple without touching eyes
+      c.fillStyle = '#78350f';
+      c.beginPath();
+      c.moveTo(4.5, -6.5);
+      c.lineTo(7.5, -6);
+      c.lineTo(6.8, -1.5);
+      c.lineTo(4.5, -3);
+      c.closePath();
+      c.fill();
+      // Glossy highlights down the waves
+      c.strokeStyle = '#f59e0b';
+      c.lineWidth = 0.9;
+      c.beginPath();
+      c.moveTo(-9.5, -1); c.quadraticCurveTo(-10.5, 5, -9, 10);
+      c.stroke();
+    } else if (styleName === 'coleta') {
+      // Sleek high sporty ponytail swooping back with bright gold hair band
+      drawHairCapBase(c, '#3f1d0b', '#92400e', false);
       c.fillStyle = '#451a03';
-      c.fillRect(-7, -10, 16, 4);
-      c.fillRect(-9, -7, 4, 8);
-      c.fillRect(6, -9, 3, 3);
+      c.beginPath();
+      c.moveTo(-7.5, -8.5);
+      c.quadraticCurveTo(-16, -12.5, -17.2, 1.5);
+      c.quadraticCurveTo(-15.5, 7, -12.2, 8.5);
+      c.quadraticCurveTo(-13.5, 0, -11.5, -4.5);
+      c.quadraticCurveTo(-9.5, -6, -7.5, -5.8);
+      c.closePath();
+      c.fill();
+      c.strokeStyle = '#b45309';
+      c.lineWidth = 1;
+      c.beginPath();
+      c.moveTo(-12.5, -7.5); c.quadraticCurveTo(-15.5, -3, -14, 5);
+      c.stroke();
+      c.fillStyle = '#facc15';
+      c.fillRect(-10.2, -8.4, 2.8, 3.2);
+    } else if (styleName === 'trenza') {
+      // Detailed woven braided tail (trenza) + framing bangs + ruby-pink ribbon bow!
+      drawHairCapBase(c, '#713f12', '#ca8a04', false);
+      c.fillStyle = '#854d0e';
+      c.fillRect(4.5, -6.8, 3, 2.8);
+      // Alternating overlapping braided segments (left/right woven plait down the nape)
+      const segs = [
+        [-10.2, -5.5, 4.2, 3.2, '#713f12'],
+        [-11.8, -3.2, 4.2, 3.2, '#a16207'],
+        [-10.4, -0.8, 4.0, 3.0, '#713f12'],
+        [-12.0, 1.5, 4.0, 3.0, '#ca8a04'],
+        [-10.6, 3.8, 3.8, 3.0, '#713f12'],
+        [-12.0, 6.0, 3.6, 2.8, '#a16207'],
+        [-10.8, 8.2, 3.2, 2.6, '#713f12'],
+        [-11.6, 10.4, 2.8, 2.8, '#854d0e']
+      ];
+      for (let si = 0; si < segs.length; si++) {
+        const [bx, by, bw, bh, bc] = segs[si];
+        c.fillStyle = bc;
+        c.beginPath();
+        c.roundRect ? c.roundRect(bx, by, bw, bh, 1.2) : c.rect(bx, by, bw, bh);
+        c.fill();
+        c.fillStyle = 'rgba(254, 240, 138, 0.28)';
+        c.fillRect(bx + 0.7, by + 0.5, bw * 0.45, 0.8);
+      }
+      // Top hair band & bottom cute pink bow tie on braid tip
+      c.fillStyle = '#facc15';
+      c.fillRect(-9.8, -6.2, 3.2, 1.8);
+      c.fillStyle = '#ec4899';
+      c.fillRect(-12.6, 9.6, 4.8, 2.2);
+      c.fillStyle = '#f9a8d4';
+      c.fillRect(-11.2, 9.2, 2.0, 2.8);
+    } else if (styleName === 'puntas') {
+      // Vibrant golden-blonde anime-style sculpted upward spikes
+      drawHairCapBase(c, '#eab308', '#fef08a', true);
+      c.fillStyle = '#facc15';
+      c.beginPath();
+      c.moveTo(-9, -4);
+      c.lineTo(-13, -8); c.lineTo(-8, -9.5);
+      c.lineTo(-9.5, -14.5); c.lineTo(-4.5, -11.5);
+      c.lineTo(-1.5, -16); c.lineTo(2, -11.5);
+      c.lineTo(6.5, -14); c.lineTo(6.5, -8.5);
+      c.lineTo(8.5, -7); c.lineTo(5.5, -5.5);
+      c.closePath();
+      c.fill();
+      c.fillStyle = '#fef9c3';
+      c.fillRect(-2, -14.5, 1.6, 3.5);
+      c.fillRect(-8, -12.8, 1.6, 2.6);
+    } else if (styleName === 'moño') {
+      // Sleek high bun with crimson tie & twin decorative hairpins
+      drawHairCapBase(c, '#1e1b4b', '#6366f1', false);
+      c.strokeStyle = '#f59e0b';
+      c.lineWidth = 1.1;
+      c.beginPath();
+      c.moveTo(-13.5, -14.5); c.lineTo(-4.5, -8);
+      c.moveTo(-4.5, -14.5); c.lineTo(-13.5, -8);
+      c.stroke();
+      c.fillStyle = '#312e81';
+      c.beginPath();
+      c.arc(-9, -11.5, 4.2, 0, Math.PI * 2);
+      c.fill();
+      c.fillStyle = '#6366f1';
+      c.beginPath();
+      c.arc(-10, -12.5, 1.4, 0, Math.PI * 2);
+      c.fill();
+      c.fillStyle = '#f43f5e';
+      c.fillRect(-12, -8.8, 6, 1.8);
+    } else if (styleName === 'retro') {
+      // Classic sculpted curved pompadour sweep & sideburn
+      drawHairCapBase(c, '#451a03', '#b45309', true);
+      c.fillStyle = '#78350f';
+      c.beginPath();
+      c.moveTo(-7, -8.5);
+      c.quadraticCurveTo(0, -14.5, 9.5, -11.5);
+      c.quadraticCurveTo(10.5, -7.5, 6, -6.5);
+      c.lineTo(-4, -6.5);
+      c.closePath();
+      c.fill();
+      c.strokeStyle = '#d97706';
+      c.lineWidth = 1;
+      c.beginPath();
+      c.moveTo(-2, -10.5); c.quadraticCurveTo(4, -12.5, 8, -10);
+      c.stroke();
     } else if (styleName === 'rapado') {
-      c.fillStyle = 'rgba(15,23,42,0.62)';
-      c.fillRect(-7, -9, 14, 3);
-      c.fillRect(-8, -7, 3, 6);
+      // Clean contoured buzzcut fade
+      drawHairCapBase(c, 'rgba(30, 41, 59, 0.78)', 'rgba(148, 163, 184, 0.35)', false);
     }
     c.restore();
   }
@@ -7514,58 +7676,86 @@
     c.scale(f, 1);
     if (animeId === 'goku') {
       if (showHair) {
+        drawHairCapBase(c, '#0f172a', '#334155', true);
+        // Sculpted dynamic diagonal Saiyan spikes
         c.fillStyle = '#0f172a';
-        // Tight crown & back-nape wrap + sweeping Saiyan spikes cleanly seated on head
-        c.fillRect(-7, -10, 15, 5);
-        c.fillRect(-9, -7, 5, 9);
-        c.fillRect(-5, -7, 2, 4);
-        c.fillRect(-13, -9, 6, 4);
-        c.fillRect(-12, -13, 6, 4);
-        c.fillRect(-5, -14, 5, 5);
-        c.fillRect(1, -13, 5, 4);
-        c.fillRect(6, -10, 3, 3);
+        c.beginPath();
+        c.moveTo(-8, 1);
+        c.lineTo(-15.5, -1); c.lineTo(-10, -4.5);
+        c.lineTo(-16, -9.5); c.lineTo(-9, -9.5);
+        c.lineTo(-12.5, -15); c.lineTo(-5.5, -11.5);
+        c.lineTo(-3, -16); c.lineTo(1.5, -11.5);
+        c.lineTo(6.5, -14.5); c.lineTo(6.5, -8.5);
+        c.lineTo(9, -6.5); c.lineTo(4.5, -5.5);
+        c.closePath();
+        c.fill();
+        c.strokeStyle = '#334155';
+        c.lineWidth = 0.9;
+        c.beginPath();
+        c.moveTo(-13, -8.5); c.lineTo(-7, -8.5);
+        c.moveTo(-10.5, -13); c.lineTo(-6, -10.5);
+        c.stroke();
       }
     } else if (animeId === 'naruto') {
       if (showHair) {
-        c.fillStyle = '#facc15';
-        c.fillRect(-7, -10, 15, 4);
-        c.fillRect(-9, -7, 4, 7);
-        c.fillRect(-8, -13, 4, 4);
-        c.fillRect(-2, -14, 5, 4);
-        c.fillRect(4, -13, 4, 3);
+        drawHairCapBase(c, '#facc15', '#fef08a', false);
+        c.fillStyle = '#eab308';
+        c.beginPath();
+        c.moveTo(-9, -6);
+        c.lineTo(-11.5, -11); c.lineTo(-7, -11);
+        c.lineTo(-7.5, -15.5); c.lineTo(-2.5, -12);
+        c.lineTo(1, -15.5); c.lineTo(4, -12);
+        c.lineTo(7.5, -13); c.lineTo(7, -8.5);
+        c.closePath();
+        c.fill();
+        // Konoha headband strap & brushed steel forehead plate
         c.fillStyle = '#1e3a8a';
-        c.fillRect(-7, -7, 15, 3);
+        c.fillRect(-8, -7.8, 16, 3.2);
         c.fillStyle = '#cbd5e1';
-        c.fillRect(1, -7, 7, 3);
+        c.fillRect(1.5, -7.6, 6.2, 2.8);
+        c.fillStyle = '#475569';
+        c.fillRect(2.2, -6.5, 1, 1);
+        c.fillRect(6.2, -6.5, 1, 1);
       }
       if (showFace) {
         c.fillStyle = '#d97706';
-        c.fillRect(-3, 3, 3, 1);
-        c.fillRect(4, 3, 3, 1);
+        c.fillRect(-2.5, 3, 2.8, 0.9);
+        c.fillRect(4.5, 3, 2.5, 0.9);
       }
     } else if (animeId === 'luffy') {
       if (showHair) {
-        c.fillStyle = '#0f172a';
-        c.fillRect(-7, -7, 14, 4);
-        c.fillRect(-9, -5, 4, 6);
+        drawHairCapBase(c, '#0f172a', null, true);
+        // Iconic curved straw hat with crimson band & shadow brim
+        c.fillStyle = '#eab308';
+        c.beginPath();
+        c.ellipse(0, -8.8, 12.2, 2.4, -0.06, 0, Math.PI * 2);
+        c.fill();
         c.fillStyle = '#fde047';
-        c.fillRect(-12, -9, 23, 3);
-        c.fillRect(-8, -14, 15, 5);
+        c.beginPath();
+        c.moveTo(-7.8, -9);
+        c.quadraticCurveTo(-7, -16, 0, -16.2);
+        c.quadraticCurveTo(7, -16, 7.8, -9);
+        c.closePath();
+        c.fill();
         c.fillStyle = '#dc2626';
-        c.fillRect(-8, -11, 15, 2);
+        c.fillRect(-7.5, -11.4, 15, 2.2);
       }
       if (showFace) {
         c.fillStyle = '#991b1b';
-        c.fillRect(2, 3, 3, 2);
+        c.fillRect(2, 3, 3, 1.8);
       }
     } else if (animeId === 'gojo') {
       if (showHair) {
-        c.fillStyle = '#f8fafc';
-        c.fillRect(-7, -10, 15, 5);
-        c.fillRect(-9, -7, 4, 8);
-        c.fillRect(-7, -13, 4, 4);
-        c.fillRect(-1, -14, 4, 4);
-        c.fillRect(5, -13, 4, 4);
+        drawHairCapBase(c, '#f8fafc', '#ffffff', false);
+        c.fillStyle = '#e2e8f0';
+        c.beginPath();
+        c.moveTo(-9, -6);
+        c.lineTo(-12, -10.5); c.lineTo(-7.5, -11);
+        c.lineTo(-7, -15.5); c.lineTo(-2, -12.2);
+        c.lineTo(1, -16); c.lineTo(4.5, -12);
+        c.lineTo(8.5, -13.5); c.lineTo(7, -8.5);
+        c.closePath();
+        c.fill();
       }
       if (showFace) {
         c.fillStyle = '#0f172a';
@@ -7575,13 +7765,23 @@
       }
     } else if (animeId === 'tanjiro') {
       if (showHair) {
+        drawHairCapBase(c, '#450a0a', '#b91c1c', true);
         c.fillStyle = '#7f1d1d';
-        c.fillRect(-7, -10, 15, 5);
-        c.fillRect(-9, -7, 4, 9);
-        c.fillRect(-6, -6, 3, 3);
-        c.fillRect(-7, -13, 5, 4);
-        c.fillRect(1, -13, 5, 4);
-        c.fillRect(6, -9, 3, 3);
+        c.beginPath();
+        c.moveTo(-9, 1);
+        c.lineTo(-12.5, -3); c.lineTo(-9, -6);
+        c.lineTo(-12, -10.5); c.lineTo(-7, -10.5);
+        c.lineTo(-7, -14.5); c.lineTo(-2, -11.5);
+        c.lineTo(2.5, -14.8); c.lineTo(5.5, -10.5);
+        c.lineTo(8.5, -9); c.lineTo(5.5, -6);
+        c.closePath();
+        c.fill();
+        c.strokeStyle = '#dc2626';
+        c.lineWidth = 0.9;
+        c.beginPath();
+        c.moveTo(-6, -11.5); c.lineTo(-3.5, -9.5);
+        c.moveTo(2, -12); c.lineTo(4, -9.5);
+        c.stroke();
       }
       if (showFace) {
         c.fillStyle = '#ef4444';
@@ -7593,12 +7793,14 @@
       }
     } else if (animeId === 'deku') {
       if (showHair) {
+        drawHairCapBase(c, '#052e16', '#16a34a', true);
         c.fillStyle = '#14532d';
-        c.fillRect(-7, -10, 15, 5);
-        c.fillRect(-9, -7, 4, 8);
-        c.fillRect(-8, -13, 5, 4);
-        c.fillRect(-1, -14, 5, 4);
-        c.fillRect(5, -12, 4, 3);
+        const curls = [[-8.5, -5, 3.2], [-8, -10, 3.4], [-3, -12.5, 3.6], [2.5, -12, 3.4], [6.5, -9, 2.8], [-9.5, 0, 2.8]];
+        for (let i = 0; i < curls.length; i++) {
+          c.beginPath();
+          c.arc(curls[i][0], curls[i][1], curls[i][2], 0, Math.PI * 2);
+          c.fill();
+        }
       }
       if (showFace) {
         c.fillStyle = '#15803d';
@@ -7612,13 +7814,22 @@
       }
     } else if (animeId === 'nezuko') {
       if (showHair) {
+        drawHairCapBase(c, '#0f172a', '#334155', true);
+        // Waist-length silky locks + flame-orange tips + pink ribbon
         c.fillStyle = '#0f172a';
-        c.fillRect(-7, -10, 15, 5);
-        c.fillRect(-10, -7, 5, 13);
+        c.beginPath();
+        c.moveTo(-8.5, -6);
+        c.quadraticCurveTo(-13, 1, -12, 11.5);
+        c.lineTo(-5.5, 11.5);
+        c.quadraticCurveTo(-5, 2, -5, -5);
+        c.closePath();
+        c.fill();
         c.fillStyle = '#f97316';
-        c.fillRect(-10, 6, 5, 4);
+        c.fillRect(-12, 8.5, 6.2, 4);
         c.fillStyle = '#f472b6';
-        c.fillRect(-6, -11, 3, 3);
+        c.beginPath();
+        c.roundRect ? c.roundRect(-7, -11.5, 4, 3, 1) : c.rect(-7, -11.5, 4, 3);
+        c.fill();
       }
       if (showFace) {
         c.fillStyle = '#22c55e';
@@ -7628,11 +7839,17 @@
       }
     } else if (animeId === 'vegeta') {
       if (showHair) {
+        drawHairCapBase(c, '#0f172a', '#1e293b', true);
         c.fillStyle = '#0f172a';
-        c.fillRect(-7, -10, 15, 5);
-        c.fillRect(-9, -7, 4, 8);
-        c.fillRect(-6, -14, 12, 5);
-        c.fillRect(-4, -17, 7, 4);
+        c.beginPath();
+        c.moveTo(-8.5, -5);
+        c.quadraticCurveTo(-9, -15, -1, -18.5);
+        c.quadraticCurveTo(6.5, -15, 7.2, -6.5);
+        c.lineTo(3, -5.5);
+        c.lineTo(0, -4.5);
+        c.lineTo(-4, -5.5);
+        c.closePath();
+        c.fill();
       }
       if (showFace) {
         c.fillStyle = '#22c55e';
@@ -7640,12 +7857,15 @@
       }
     } else if (animeId === 'zoro') {
       if (showHair) {
+        drawHairCapBase(c, '#15803d', '#4ade80', false);
         c.fillStyle = '#16a34a';
-        c.fillRect(-7, -10, 15, 5);
-        c.fillRect(-9, -7, 4, 7);
-        c.fillRect(-7, -13, 4, 4);
-        c.fillRect(-1, -13, 4, 4);
-        c.fillRect(4, -12, 4, 3);
+        c.beginPath();
+        c.moveTo(-8.5, -6);
+        c.lineTo(-9.5, -12.5); c.lineTo(-4.5, -10.5);
+        c.lineTo(-1, -14); c.lineTo(2.5, -10.5);
+        c.lineTo(7, -12.5); c.lineTo(6.5, -7);
+        c.closePath();
+        c.fill();
       }
       if (showFace) {
         c.fillStyle = '#0f172a';
@@ -7655,29 +7875,36 @@
       }
     } else if (animeId === 'levi') {
       if (showHair) {
-        c.fillStyle = '#0f172a';
-        c.fillRect(-7, -10, 15, 5);
-        c.fillRect(-8, -7, 4, 5);
-        c.fillRect(3, -6, 5, 3);
+        drawHairCapBase(c, '#0f172a', '#475569', false);
         c.fillStyle = '#334155';
-        c.fillRect(-8, -2, 3, 5);
+        c.fillRect(-8.2, -3, 3.2, 5.5);
+        c.fillStyle = '#0f172a';
+        c.fillRect(3.5, -6.5, 4.5, 3);
       }
     } else if (animeId === 'ichigo') {
       if (showHair) {
+        drawHairCapBase(c, '#ea580c', '#fed7aa', true);
         c.fillStyle = '#f97316';
-        c.fillRect(-7, -10, 15, 5);
-        c.fillRect(-9, -7, 4, 8);
-        c.fillRect(-8, -13, 4, 4);
-        c.fillRect(-1, -14, 5, 4);
-        c.fillRect(5, -12, 4, 3);
+        c.beginPath();
+        c.moveTo(-9, -6);
+        c.lineTo(-12, -11); c.lineTo(-7, -11);
+        c.lineTo(-6.5, -15); c.lineTo(-1.5, -11.5);
+        c.lineTo(2, -15); c.lineTo(5, -11);
+        c.lineTo(8.5, -11.5); c.lineTo(6.5, -7);
+        c.closePath();
+        c.fill();
       }
     } else if (animeId === 'sukuna') {
       if (showHair) {
+        drawHairCapBase(c, '#f43f5e', '#fecdd3', false);
         c.fillStyle = '#fb7185';
-        c.fillRect(-7, -10, 15, 5);
-        c.fillRect(-9, -7, 4, 7);
-        c.fillRect(-7, -13, 4, 4);
-        c.fillRect(1, -13, 5, 4);
+        c.beginPath();
+        c.moveTo(-9, -6);
+        c.lineTo(-12, -11); c.lineTo(-6.5, -11);
+        c.lineTo(-5.5, -14.5); c.lineTo(0, -11.5);
+        c.lineTo(4.5, -14); c.lineTo(7, -8.5);
+        c.closePath();
+        c.fill();
       }
       if (showFace) {
         c.fillStyle = '#0f172a';
@@ -7687,15 +7914,20 @@
       }
     } else if (animeId === 'kakashi') {
       if (showHair) {
-        c.fillStyle = '#cbd5e1';
-        c.fillRect(-8, -11, 15, 5);
-        c.fillRect(-9, -8, 4, 7);
-        c.fillRect(-7, -14, 6, 4);
-        c.fillRect(1, -14, 5, 4);
+        drawHairCapBase(c, '#cbd5e1', '#ffffff', true);
+        c.fillStyle = '#e2e8f0';
+        c.beginPath();
+        c.moveTo(-9.5, -6);
+        c.lineTo(-13.5, -11); c.lineTo(-8, -11.5);
+        c.lineTo(-7, -16); c.lineTo(-1, -12.5);
+        c.lineTo(3, -15.5); c.lineTo(6, -11);
+        c.lineTo(8.5, -10.5); c.lineTo(6, -7);
+        c.closePath();
+        c.fill();
         c.fillStyle = '#1e3a8a';
-        c.fillRect(-6, -7, 13, 3);
+        c.fillRect(-7.5, -7.8, 15, 3);
         c.fillStyle = '#94a3b8';
-        c.fillRect(1, -7, 6, 3);
+        c.fillRect(1, -7.6, 6.2, 2.8);
       }
       if (showFace) {
         c.fillStyle = '#0f172a';
@@ -7704,14 +7936,19 @@
       }
     } else if (animeId === 'killua') {
       if (showHair) {
-        c.fillStyle = '#f1f5f9';
-        c.fillRect(-7, -10, 15, 5);
-        c.fillRect(-9, -7, 5, 9);
-        c.fillRect(-7, -13, 5, 4);
-        c.fillRect(1, -13, 5, 4);
+        drawHairCapBase(c, '#e2e8f0', '#ffffff', true);
+        c.fillStyle = '#f8fafc';
+        c.beginPath();
+        c.moveTo(-9.5, 0);
+        c.lineTo(-12.5, -5); c.lineTo(-8.5, -7.5);
+        c.lineTo(-11, -12.5); c.lineTo(-5.5, -11);
+        c.lineTo(-3, -15); c.lineTo(1.5, -11.5);
+        c.lineTo(6, -13.5); c.lineTo(7, -8);
+        c.closePath();
+        c.fill();
         c.fillStyle = '#38bdf8';
-        c.fillRect(-10, -10, 2, 2);
-        c.fillRect(7, -10, 2, 2);
+        c.fillRect(-12, -9.5, 2, 2);
+        c.fillRect(7.5, -10, 2, 2);
       }
     }
     c.restore();
@@ -8196,7 +8433,7 @@
       cx.imageSmoothingEnabled = detail >= 1;
       if (isAnime) {
         drawAnimeHeadRetro(19.5, 23, 0, anObj.id, 1, cx, 'hair');
-      } else if (hr === 'clasico') {
+      } else if (hr === 'clasico' && detail === 0) {
         const tmp = document.createElement('canvas');
         tmp.width = 21; tmp.height = 21;
         const tx = tmp.getContext('2d');
