@@ -491,7 +491,7 @@
           const b0 = state.types['t1'] && state.types['t1'].i && state.types['t1'].i[0];
           if (b0 && b0.rb) {
             b0.rb[5] = (state.mode === 'online' && state.role === 'guest') ? 99999 : (me.type === 'goals' ? 99999 : me.val);
-            b0.rb[7] = (state.mode === 'online' && state.role === 'guest') ? 99999 : 1;
+            b0.rb[7] = 99999;
           }
           setVar('tempoRecupero', 0);
           const d39L = state.types['t39'] && state.types['t39'].i && state.types['t39'].i[0];
@@ -5053,6 +5053,8 @@
     state._timeEndReached = false;
     state._timeEndWinAt = 0;
     state._overtimeNotified = false;
+    state._lastTempoTickAt = 0;
+    state._lastTempoClockVal = 0;
     state._matchEndedPendingWin = false;
     state._prevBallPos = null;
     state.lastTouchTeam = -1;
@@ -6669,6 +6671,9 @@
         ensureGoalSensorsForNormalPitch();
       }
 
+      const matchEnd = state._suddenDeathRound
+        ? { id: 'gg', type: 'goals', val: 1, short: '1gol' }
+        : getMatchEndPreset();
       // Keep native SpriteFont t17 / t18 anchored relative to the live center timer (t21), supporting 2-3+ digits cleanly
       const t21 = state.types['t21'] && state.types['t21'].i && state.types['t21'].i[0];
       const lw = (rt && rt.O) ? rt.O : 700;
@@ -6678,6 +6683,13 @@
       const t18 = state.types['t18'] && state.types['t18'].i && state.types['t18'].i[0];
       const strS0 = String(curS0 || 0);
       const strS1 = String(curS1 || 0);
+      if (t21) {
+        const liveTDisp = Math.max(0, Math.floor(Number(getVar('tempo')) || 0));
+        const otDisp = Boolean(state._overtimeNotified || (matchEnd.type === 'time' && liveTDisp >= matchEnd.val && (curS0 || 0) === (curS1 || 0)));
+        const tDispTxt = `? ${liveTDisp}°${otDisp ? '+' : ''}`;
+        if (t21.text !== tDispTxt) setSpriteFontText(t21, tDispTxt);
+        if (!t21.visible) { t21.visible = true; t21.Qh = true; }
+      }
       if (t17) {
         const charW0 = t17.vk || 32;
         const w17 = Math.max(112, strS0.length * charW0 + 16);
@@ -6715,9 +6727,6 @@
       }
 
       const ballObj = state.types['t1'] && state.types['t1'].i && state.types['t1'].i[0];
-      const matchEnd = state._suddenDeathRound
-        ? { id: 'gg', type: 'goals', val: 1, short: '1gol' }
-        : getMatchEndPreset();
       if (ballObj && ballObj.rb) {
         if (state.mode === 'online' && state.role === 'guest') {
           ballObj.rb[3] = 0;
@@ -6838,8 +6847,24 @@
             return;
           }
 
-          // rb[7] = tick interval in seconds (1.0 = 1°/s); rb[5] = duration limit!
-          ballObj.rb[7] = 1;
+          // Wall-clock authoritative 1Hz match timer (unaffected by FPS drops or C2 dt clamping; pauses cleanly during goals/intros)
+          ballObj.rb[7] = 99999;
+          const clockRunning = !rt.Mf && !state.goalActive && curBallGoalState === 0 && !(state._goalRestartingUntil && now < state._goalRestartingUntil) && !state.roundBreak && !state.teamDrawAnim && !state._goalLimitReached && !state._timeEndReached && !state._matchEndedPendingWin && (typeof rt.Je !== 'number' || rt.Je >= 0.99);
+          if (clockRunning) {
+            let curTNow = Number(getVar('tempo')) || 0;
+            if (!state._lastTempoTickAt || curTNow !== state._lastTempoClockVal) {
+              state._lastTempoTickAt = now;
+              state._lastTempoClockVal = curTNow;
+            } else if (now - state._lastTempoTickAt >= 1000) {
+              const stepSec = Math.max(1, Math.floor((now - state._lastTempoTickAt) / 1000));
+              curTNow += stepSec;
+              setVar('tempo', curTNow);
+              state._lastTempoClockVal = curTNow;
+              state._lastTempoTickAt += stepSec * 1000;
+            }
+          } else {
+            state._lastTempoTickAt = 0;
+          }
           if ((Number(getVar('tempoRecupero')) || 0) !== 0) {
             setVar('tempoRecupero', 0);
           }
