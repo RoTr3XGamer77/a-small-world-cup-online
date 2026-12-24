@@ -887,7 +887,7 @@ function handleMessage(socket, rawText) {
         ownerName: playerName
       });
       autoTournaments.set(tid, cup);
-      addPlayerToAutoTournament(cup, socket, playerName, msg.look || null, true);
+      addPlayerToAutoTournament(cup, socket, playerName, msg.look || null, true, Boolean(msg.isBot));
       broadcastAutoTournamentsList();
       break;
     }
@@ -909,7 +909,7 @@ function handleMessage(socket, rawText) {
         break;
       }
       const playerName = String((msg.look && msg.look.name) || msg.playerName || 'Jugador').slice(0, 12);
-      addPlayerToAutoTournament(cup, socket, playerName, msg.look || null, cup.players.size === 0);
+      addPlayerToAutoTournament(cup, socket, playerName, msg.look || null, cup.players.size === 0, Boolean(msg.isBot));
       broadcastAutoTournamentsList();
       break;
     }
@@ -1261,7 +1261,7 @@ function broadcastAutoTournamentsList() {
   }
 }
 
-function addPlayerToAutoTournament(cup, socket, name, look, isOwner) {
+function addPlayerToAutoTournament(cup, socket, name, look, isOwner, isBot) {
   if (socket._autoTid && socket._autoTid !== cup.tid) {
     leaveAutoTournamentOnDisconnect(socket, false);
   }
@@ -1274,7 +1274,8 @@ function addPlayerToAutoTournament(cup, socket, name, look, isOwner) {
     socket,
     club,
     alive: true,
-    isOwner: !!isOwner
+    isOwner: !!isOwner,
+    isBot: !!isBot
   });
   socket._autoTid = cup.tid;
   socket._autoPid = pid;
@@ -1333,10 +1334,15 @@ function spawnAutoMatchSubRoom(cup, m) {
   const now = Date.now();
   const aHuman = m.a.isHuman && m.a.pid && cup.players.get(m.a.pid);
   const bHuman = m.b.isHuman && m.b.pid && cup.players.get(m.b.pid);
-  const hostPlayer = aHuman || bHuman;
+  // Prefer a real interactive browser over lightweight bot agents as match physics host
+  const hostPlayer = (aHuman && !aHuman.isBot)
+    ? aHuman
+    : ((bHuman && !bHuman.isBot) ? bHuman : (aHuman || bHuman));
   if (!hostPlayer || !hostPlayer.socket || hostPlayer.socket.destroyed) return null;
 
-  const guestPlayer = (hostPlayer === aHuman && bHuman && bHuman.socket && !bHuman.socket.destroyed) ? bHuman : null;
+  const guestPlayer = (hostPlayer === aHuman && bHuman && bHuman.socket && !bHuman.socket.destroyed)
+    ? bHuman
+    : ((hostPlayer === bHuman && aHuman && aHuman.socket && !aHuman.socket.destroyed) ? aHuman : null);
   const hostSock = hostPlayer.socket;
   cleanupClient(hostSock);
 

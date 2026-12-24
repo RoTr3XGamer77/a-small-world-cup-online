@@ -3908,11 +3908,14 @@
           for (const k in data) {
             const r = data[k];
             if (!r || !r.code) continue;
-            if (r.expiresAt && now >= r.expiresAt) {
+            const ageCreated = now - (r.createdAt || now);
+            const ageSeen = now - (r.lastSeen || r.createdAt || now);
+            if (r.expiresAt && now >= r.expiresAt && (now - r.expiresAt) < 86400000) {
               deleteFirebaseRoom(r.code);
               continue;
             }
-            if (now - (r.lastSeen || r.createdAt || now) > 45000) {
+            // Only expire rooms when age is plausible on the same clock (< 24h delta) so device clock skew never wipes active rooms
+            if (ageSeen > 120000 && Math.abs(ageCreated) < 86400000 && ageSeen < 86400000) {
               deleteFirebaseRoom(r.code);
               continue;
             }
@@ -3963,9 +3966,9 @@
   });
 
   setInterval(() => {
-    if (state.lobbyOpen && state.netKind === 'p2p') {
-      if (!state.roomCode) fetchFirebaseRooms();
-      else if (state.role === 'host') heartbeatFirebaseRoom(state.roomCode);
+    if (state.netKind === 'p2p') {
+      if (state.lobbyOpen && !state.roomCode) fetchFirebaseRooms();
+      else if (state.role === 'host' && state.roomCode) heartbeatFirebaseRoom(state.roomCode);
     }
   }, 4000);
 
@@ -5814,6 +5817,9 @@
 
       case 'auto_match_start':
         state.mode = 'online';
+        state.tournament = null;
+        state.teamDrawAnim = null;
+        state.pingMs = null;
         state.role = msg.role || 'host';
         state.roomCode = msg.code || '';
         state.activeAutoMatchId = msg.matchId || null;
@@ -5847,6 +5853,8 @@
 
       case 'auto_match_finished':
         state.activeAutoMatchId = null;
+        state.tournament = null;
+        state.pingMs = null;
         state.roomCode = '';
         state.spectating = null;
         state.spectatorCount = 0;
