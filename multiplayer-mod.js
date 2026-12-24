@@ -7431,37 +7431,34 @@
       c.fillStyle = '#facc15';
       c.fillRect(-10.2, -8.4, 2.8, 3.2);
     } else if (styleName === 'trenza') {
-      // Detailed woven braided tail (trenza) + framing bangs + ruby-pink ribbon bow!
+      // Twin falling woven braids (trenzas caidas): sleek parted crown + thick back braid + front side falling braid framing ear/shoulder with golden ties & rose bows!
       drawHairCapBase(c, '#713f12', '#ca8a04', false);
-      c.fillStyle = '#854d0e';
-      c.fillRect(4.5, -6.8, 3, 2.8);
-      // Alternating overlapping braided segments (left/right woven plait down the nape)
-      const segs = [
-        [-10.2, -5.5, 4.2, 3.2, '#713f12'],
-        [-11.8, -3.2, 4.2, 3.2, '#a16207'],
-        [-10.4, -0.8, 4.0, 3.0, '#713f12'],
-        [-12.0, 1.5, 4.0, 3.0, '#ca8a04'],
-        [-10.6, 3.8, 3.8, 3.0, '#713f12'],
-        [-12.0, 6.0, 3.6, 2.8, '#a16207'],
-        [-10.8, 8.2, 3.2, 2.6, '#713f12'],
-        [-11.6, 10.4, 2.8, 2.8, '#854d0e']
-      ];
-      for (let si = 0; si < segs.length; si++) {
-        const [bx, by, bw, bh, bc] = segs[si];
-        c.fillStyle = bc;
-        c.beginPath();
-        c.roundRect ? c.roundRect(bx, by, bw, bh, 1.2) : c.rect(bx, by, bw, bh);
-        c.fill();
-        c.fillStyle = 'rgba(254, 240, 138, 0.28)';
-        c.fillRect(bx + 0.7, by + 0.5, bw * 0.45, 0.8);
-      }
-      // Top hair band & bottom cute pink bow tie on braid tip
+      const drawPlait = (xs, yStart, count, colDark, colMid, colLit) => {
+        for (let si = 0; si < count; si++) {
+          const zig = (si % 2 === 0) ? -1.0 : 1.0;
+          const bx = xs + zig;
+          const by = yStart + si * 2.3;
+          c.fillStyle = (si % 2 === 0) ? colDark : colMid;
+          c.beginPath();
+          c.roundRect ? c.roundRect(bx, by, 3.8, 2.7, 1.1) : c.rect(bx, by, 3.8, 2.7);
+          c.fill();
+          c.fillStyle = colLit;
+          c.fillRect(bx + 0.6, by + 0.5, 1.8, 0.7);
+        }
+      };
+      // Main thick braid cascading down the back
+      drawPlait(-11.2, -5.0, 8, '#713f12', '#a16207', 'rgba(254, 240, 138, 0.35)');
+      // Secondary thinner falling braid draping down the side/shoulder (trenza caida)
+      drawPlait(-5.8, -4.5, 7, '#854d0e', '#ca8a04', 'rgba(254, 240, 138, 0.4)');
+      // Golden bands + rose ribbons at tips of both braids
       c.fillStyle = '#facc15';
-      c.fillRect(-9.8, -6.2, 3.2, 1.8);
+      c.fillRect(-10.2, -5.8, 3.2, 1.6);
       c.fillStyle = '#ec4899';
-      c.fillRect(-12.6, 9.6, 4.8, 2.2);
+      c.fillRect(-12.2, 11.2, 4.6, 2.0);
+      c.fillRect(-6.4, 9.5, 3.8, 1.8);
       c.fillStyle = '#f9a8d4';
-      c.fillRect(-11.2, 9.2, 2.0, 2.8);
+      c.fillRect(-10.8, 10.8, 1.8, 2.6);
+      c.fillRect(-5.3, 9.1, 1.6, 2.4);
     } else if (styleName === 'puntas') {
       // Vibrant golden-blonde anime-style sculpted upward spikes
       drawHairCapBase(c, '#eab308', '#fef08a', true);
@@ -7676,46 +7673,60 @@
     c.scale(f, 1);
     if (animeId === 'goku') {
       if (showHair) {
-        drawHairCapBase(c, '#0f172a', '#334155', true);
-        // Sculpted dynamic diagonal Saiyan spikes
-        c.fillStyle = '#0f172a';
+        // Massive wild asymmetric backward-sweeping Saiyan star spikes + 2 forehead bangs
+        c.fillStyle = '#090d16';
         c.beginPath();
-        c.moveTo(-8, 1);
-        c.lineTo(-15.5, -1); c.lineTo(-10, -4.5);
-        c.lineTo(-16, -9.5); c.lineTo(-9, -9.5);
-        c.lineTo(-12.5, -15); c.lineTo(-5.5, -11.5);
-        c.lineTo(-3, -16); c.lineTo(1.5, -11.5);
-        c.lineTo(6.5, -14.5); c.lineTo(6.5, -8.5);
-        c.lineTo(9, -6.5); c.lineTo(4.5, -5.5);
+        c.moveTo(-8, 6);
+        c.lineTo(-14.5, 4); c.lineTo(-10, -0.5);
+        c.lineTo(-17.5, -3.5); c.lineTo(-10.5, -6.5);
+        c.lineTo(-16.5, -13); c.lineTo(-7.5, -10.5);
+        c.lineTo(-8.5, -16.5); c.lineTo(-2, -11.5);
+        c.lineTo(3, -15); c.lineTo(5, -9.5);
+        c.lineTo(9.5, -7); c.lineTo(5.5, -4.5);
+        c.lineTo(7, -1.5); c.lineTo(3.5, -4.5);
+        c.quadraticCurveTo(0, -6.5, -4.5, -4.5);
+        c.lineTo(-5, 6);
         c.closePath();
         c.fill();
         c.strokeStyle = '#334155';
         c.lineWidth = 0.9;
         c.beginPath();
-        c.moveTo(-13, -8.5); c.lineTo(-7, -8.5);
-        c.moveTo(-10.5, -13); c.lineTo(-6, -10.5);
+        c.moveTo(-14.5, -4); c.lineTo(-8, -5.5);
+        c.moveTo(-13.5, -11.5); c.lineTo(-7.5, -9);
         c.stroke();
       }
     } else if (animeId === 'naruto') {
       if (showHair) {
-        drawHairCapBase(c, '#facc15', '#fef08a', false);
-        c.fillStyle = '#eab308';
+        // 7-spike bright golden-sunburst + fluttering navy Konoha headband ribbons behind nape
+        c.fillStyle = '#1e3a8a';
         c.beginPath();
-        c.moveTo(-9, -6);
-        c.lineTo(-11.5, -11); c.lineTo(-7, -11);
-        c.lineTo(-7.5, -15.5); c.lineTo(-2.5, -12);
-        c.lineTo(1, -15.5); c.lineTo(4, -12);
-        c.lineTo(7.5, -13); c.lineTo(7, -8.5);
+        c.moveTo(-7, -5.5);
+        c.lineTo(-14, -4); c.lineTo(-12.5, -2.5);
+        c.lineTo(-14.5, -0.5); c.lineTo(-7, -3.5);
         c.closePath();
         c.fill();
-        // Konoha headband strap & brushed steel forehead plate
+        c.fillStyle = '#facc15';
+        c.beginPath();
+        c.moveTo(-8.5, 2);
+        c.lineTo(-11, -3); c.lineTo(-7.5, -6.5);
+        c.lineTo(-10.5, -12.5); c.lineTo(-5.5, -10.5);
+        c.lineTo(-4.5, -16); c.lineTo(-0.5, -11.5);
+        c.lineTo(3, -15.5); c.lineTo(5, -11);
+        c.lineTo(8.5, -12); c.lineTo(7, -7);
+        c.lineTo(-6.5, -6);
+        c.closePath();
+        c.fill();
+        c.fillStyle = '#fef08a';
+        c.fillRect(-4, -14, 1.5, 3);
+        c.fillRect(2, -13.5, 1.5, 2.5);
+        // Konoha headband strap & gleaming steel forehead plate
         c.fillStyle = '#1e3a8a';
-        c.fillRect(-8, -7.8, 16, 3.2);
+        c.fillRect(-7.8, -7.8, 16, 3.2);
         c.fillStyle = '#cbd5e1';
-        c.fillRect(1.5, -7.6, 6.2, 2.8);
+        c.fillRect(1.2, -7.6, 6.5, 2.8);
         c.fillStyle = '#475569';
-        c.fillRect(2.2, -6.5, 1, 1);
-        c.fillRect(6.2, -6.5, 1, 1);
+        c.fillRect(2, -6.5, 1, 1);
+        c.fillRect(6, -6.5, 1, 1);
       }
       if (showFace) {
         c.fillStyle = '#d97706';
@@ -7724,21 +7735,33 @@
       }
     } else if (animeId === 'luffy') {
       if (showHair) {
-        drawHairCapBase(c, '#0f172a', null, true);
-        // Iconic curved straw hat with crimson band & shadow brim
-        c.fillStyle = '#eab308';
+        // Shaggy black nape/side curls poking beneath his wide golden Straw Hat
+        c.fillStyle = '#0f172a';
         c.beginPath();
-        c.ellipse(0, -8.8, 12.2, 2.4, -0.06, 0, Math.PI * 2);
+        c.moveTo(-9, 6);
+        c.lineTo(-11, 2); c.lineTo(-9, -4);
+        c.lineTo(6, -5); c.lineTo(8.5, -2.5);
+        c.lineTo(4.5, -3.5); c.lineTo(-4.5, -3);
+        c.lineTo(-5, 6);
+        c.closePath();
+        c.fill();
+        // Wide iconic golden straw hat brim & domed crown
+        c.fillStyle = '#ca8a04';
+        c.beginPath();
+        c.ellipse(0, -8.5, 14.5, 2.6, -0.05, 0, Math.PI * 2);
         c.fill();
         c.fillStyle = '#fde047';
         c.beginPath();
-        c.moveTo(-7.8, -9);
-        c.quadraticCurveTo(-7, -16, 0, -16.2);
-        c.quadraticCurveTo(7, -16, 7.8, -9);
+        c.ellipse(0, -9.2, 13.8, 2.2, -0.05, 0, Math.PI * 2);
+        c.fill();
+        c.beginPath();
+        c.moveTo(-7.8, -9.5);
+        c.quadraticCurveTo(-7.2, -16.5, 0, -16.8);
+        c.quadraticCurveTo(7.2, -16.5, 7.8, -9.5);
         c.closePath();
         c.fill();
         c.fillStyle = '#dc2626';
-        c.fillRect(-7.5, -11.4, 15, 2.2);
+        c.fillRect(-7.6, -11.8, 15.2, 2.3);
       }
       if (showFace) {
         c.fillStyle = '#991b1b';
@@ -7746,61 +7769,95 @@
       }
     } else if (animeId === 'gojo') {
       if (showHair) {
-        drawHairCapBase(c, '#f8fafc', '#ffffff', false);
+        // Tall vertical gravity-defying snow-white feathery hair tufts above high black blindfold
         c.fillStyle = '#e2e8f0';
         c.beginPath();
-        c.moveTo(-9, -6);
-        c.lineTo(-12, -10.5); c.lineTo(-7.5, -11);
-        c.lineTo(-7, -15.5); c.lineTo(-2, -12.2);
-        c.lineTo(1, -16); c.lineTo(4.5, -12);
-        c.lineTo(8.5, -13.5); c.lineTo(7, -8.5);
+        c.moveTo(-8, -4);
+        c.lineTo(-11, -11.5); c.lineTo(-7.5, -10.5);
+        c.lineTo(-8, -16.5); c.lineTo(-3.5, -12.5);
+        c.lineTo(-1, -18.2); c.lineTo(2, -13);
+        c.lineTo(5.5, -17); c.lineTo(6.5, -11.5);
+        c.lineTo(9.5, -13.5); c.lineTo(7.5, -7);
+        c.lineTo(-6, -6);
         c.closePath();
         c.fill();
+        c.fillStyle = '#ffffff';
+        c.beginPath();
+        c.moveTo(-6, -7.5);
+        c.lineTo(-6.8, -14.5); c.lineTo(-2.5, -11);
+        c.lineTo(-0.8, -16.5); c.lineTo(2, -11.5);
+        c.lineTo(4.8, -15); c.lineTo(5.5, -8.5);
+        c.closePath();
+        c.fill();
+        c.fillStyle = '#bae6fd';
+        c.fillRect(-7, -7, 14, 2);
       }
       if (showFace) {
-        c.fillStyle = '#0f172a';
-        c.fillRect(-2, -3, 13, 5);
+        c.fillStyle = '#09090b';
+        c.fillRect(-4, -5.2, 15, 6.4);
         c.fillStyle = '#38bdf8';
-        c.fillRect(1, -1.5, 3, 2);
+        c.fillRect(1, -2.5, 3, 2);
       }
     } else if (animeId === 'tanjiro') {
       if (showHair) {
-        drawHairCapBase(c, '#450a0a', '#b91c1c', true);
-        c.fillStyle = '#7f1d1d';
+        // Layered tousled burgundy-black hair with tousled hanging back locks & parted temple strands framing scar
+        c.fillStyle = '#2a0808';
         c.beginPath();
-        c.moveTo(-9, 1);
-        c.lineTo(-12.5, -3); c.lineTo(-9, -6);
-        c.lineTo(-12, -10.5); c.lineTo(-7, -10.5);
-        c.lineTo(-7, -14.5); c.lineTo(-2, -11.5);
-        c.lineTo(2.5, -14.8); c.lineTo(5.5, -10.5);
-        c.lineTo(8.5, -9); c.lineTo(5.5, -6);
+        c.moveTo(-9, 8);
+        c.lineTo(-12.5, 5); c.lineTo(-9.5, 0);
+        c.lineTo(-13, -4); c.lineTo(-9, -7.5);
+        c.lineTo(-11, -12.5); c.lineTo(-5.5, -10.5);
+        c.lineTo(-3.5, -15); c.lineTo(1, -11);
+        c.lineTo(5, -14); c.lineTo(6.5, -9);
+        c.lineTo(9.5, -6.5); c.lineTo(6, -3.5);
+        c.lineTo(4, -5.5); c.lineTo(0, -6.5);
+        c.lineTo(-4.5, -4); c.lineTo(-5, 8);
         c.closePath();
         c.fill();
-        c.strokeStyle = '#dc2626';
-        c.lineWidth = 0.9;
+        // Rich dark crimson layered tips & falling bangs
+        c.fillStyle = '#991b1b';
         c.beginPath();
-        c.moveTo(-6, -11.5); c.lineTo(-3.5, -9.5);
-        c.moveTo(2, -12); c.lineTo(4, -9.5);
-        c.stroke();
+        c.moveTo(-10.5, 2.5); c.lineTo(-8, -5); c.lineTo(-10.5, -10);
+        c.lineTo(-4, -13); c.lineTo(2, -12.5); c.lineTo(7, -8.5);
+        c.lineTo(4, -6); c.lineTo(-5.5, -5.5); c.lineTo(-6.5, 5);
+        c.closePath();
+        c.fill();
+        // Front swept bangs parted beside forehead scar
+        c.fillStyle = '#7f1d1d';
+        c.beginPath();
+        c.moveTo(4.5, -7); c.lineTo(8.8, -5.5); c.lineTo(6.5, -2.5); c.lineTo(4, -4.5);
+        c.closePath();
+        c.fill();
       }
       if (showFace) {
         c.fillStyle = '#ef4444';
-        c.fillRect(-1, -7, 3, 3);
+        c.fillRect(-1.5, -7.5, 3.2, 3);
         c.fillStyle = '#f8fafc';
-        c.fillRect(-4, 4, 2, 3.5);
+        c.fillRect(-4.5, 3.5, 2.2, 4);
         c.fillStyle = '#dc2626';
-        c.fillRect(-4, 4.5, 2, 1.5);
+        c.fillRect(-4.5, 4.2, 2.2, 1.5);
       }
     } else if (animeId === 'deku') {
       if (showHair) {
-        drawHairCapBase(c, '#052e16', '#16a34a', true);
-        c.fillStyle = '#14532d';
-        const curls = [[-8.5, -5, 3.2], [-8, -10, 3.4], [-3, -12.5, 3.6], [2.5, -12, 3.4], [6.5, -9, 2.8], [-9.5, 0, 2.8]];
+        // Dense bushy forest-green & black rounded curly afro-cloud locks
+        const curls = [
+          [-9, 3, 3.4, '#052e16'], [-10, -2, 3.8, '#052e16'], [-9, -8, 4.0, '#14532d'],
+          [-5, -12, 4.2, '#052e16'], [0, -13.5, 4.4, '#14532d'], [5, -11, 3.8, '#052e16'],
+          [7.5, -6.5, 3.0, '#14532d'], [-6, -6, 3.4, '#052e16'], [-7.5, 7, 3.0, '#14532d']
+        ];
         for (let i = 0; i < curls.length; i++) {
+          c.fillStyle = curls[i][3];
           c.beginPath();
           c.arc(curls[i][0], curls[i][1], curls[i][2], 0, Math.PI * 2);
           c.fill();
         }
+        c.strokeStyle = '#22c55e';
+        c.lineWidth = 0.85;
+        c.beginPath();
+        c.arc(-4.5, -11.5, 2.0, 0.3, 2.5);
+        c.arc(1.5, -12.5, 2.1, 0.4, 2.6);
+        c.arc(-8.5, -5.5, 1.8, 0.5, 2.8);
+        c.stroke();
       }
       if (showFace) {
         c.fillStyle = '#15803d';
@@ -7809,27 +7866,55 @@
       }
     } else if (animeId === 'saitama') {
       if (showFace) {
+        // Pure gleaming bald egg-dome specular curve + sparkle
+        c.strokeStyle = '#ffffff';
+        c.lineWidth = 1.2;
+        c.beginPath();
+        c.moveTo(-4, -5.8);
+        c.quadraticCurveTo(-2, -8, 1.5, -7.8);
+        c.stroke();
         c.fillStyle = '#ffffff';
-        c.fillRect(-3, -6, 3, 2);
+        c.fillRect(-5.5, -9, 1.4, 1.4);
       }
     } else if (animeId === 'nezuko') {
       if (showHair) {
-        drawHairCapBase(c, '#0f172a', '#334155', true);
-        // Waist-length silky locks + flame-orange tips + pink ribbon
+        // Extra-long waist-length black waves + delicate falling side-braids (trenzas caidas) + bright orange flame tips + pink kimono ribbon
         c.fillStyle = '#0f172a';
         c.beginPath();
-        c.moveTo(-8.5, -6);
-        c.quadraticCurveTo(-13, 1, -12, 11.5);
-        c.lineTo(-5.5, 11.5);
-        c.quadraticCurveTo(-5, 2, -5, -5);
+        c.moveTo(-7, -10.8);
+        c.quadraticCurveTo(0, -11.5, 7.5, -6.5);
+        c.lineTo(5, -4.8);
+        c.quadraticCurveTo(0, -6.5, -4, -4);
+        c.lineTo(-4.5, 12.5);
+        c.lineTo(-13.5, 12.5);
+        c.quadraticCurveTo(-14, 1, -9, -6);
         c.closePath();
         c.fill();
+        // Side falling braided strand framing cheek/shoulder cleanly
+        for (let bi = 0; bi < 6; bi++) {
+          c.fillStyle = bi % 2 === 0 ? '#1e293b' : '#334155';
+          c.beginPath();
+          c.arc(-6.2 + ((bi % 2 === 0) ? -0.7 : 0.7), -3.5 + bi * 2.4, 1.5, 0, Math.PI * 2);
+          c.fill();
+        }
+        // Signature bright orange wavy tips at bottom
         c.fillStyle = '#f97316';
-        c.fillRect(-12, 8.5, 6.2, 4);
+        c.beginPath();
+        c.moveTo(-13.5, 9.5);
+        c.lineTo(-4.5, 9.5);
+        c.lineTo(-5, 14.2);
+        c.lineTo(-8, 12.8);
+        c.lineTo(-10.5, 14.5);
+        c.lineTo(-13, 13);
+        c.closePath();
+        c.fill();
+        // Pink hair ribbon bow on left crown
         c.fillStyle = '#f472b6';
         c.beginPath();
-        c.roundRect ? c.roundRect(-7, -11.5, 4, 3, 1) : c.rect(-7, -11.5, 4, 3);
+        c.roundRect ? c.roundRect(-7.5, -12, 4.8, 3.2, 1.2) : c.rect(-7.5, -12, 4.8, 3.2);
         c.fill();
+        c.fillStyle = '#fbcfe8';
+        c.fillRect(-5.8, -11.2, 1.5, 1.5);
       }
       if (showFace) {
         c.fillStyle = '#22c55e';
@@ -7839,116 +7924,190 @@
       }
     } else if (animeId === 'vegeta') {
       if (showHair) {
-        drawHairCapBase(c, '#0f172a', '#1e293b', true);
-        c.fillStyle = '#0f172a';
+        // Extreme tall dramatic upward Saiyan flame crest + sharp widow's peak M-hairline
+        c.fillStyle = '#090d16';
         c.beginPath();
-        c.moveTo(-8.5, -5);
-        c.quadraticCurveTo(-9, -15, -1, -18.5);
-        c.quadraticCurveTo(6.5, -15, 7.2, -6.5);
-        c.lineTo(3, -5.5);
-        c.lineTo(0, -4.5);
-        c.lineTo(-4, -5.5);
+        c.moveTo(-8.5, 5);
+        c.quadraticCurveTo(-9.5, -12, -1.5, -20.5);
+        c.quadraticCurveTo(6.8, -13, 7.8, -5.2);
+        c.lineTo(4.2, -5.5);
+        c.lineTo(1.5, -3.2);
+        c.lineTo(-1, -5.5);
+        c.lineTo(-4.8, -4.5);
+        c.lineTo(-5, 5);
         c.closePath();
         c.fill();
+        c.strokeStyle = '#334155';
+        c.lineWidth = 0.9;
+        c.beginPath();
+        c.moveTo(-2, -18); c.quadraticCurveTo(-4, -12, -5, -6);
+        c.stroke();
       }
       if (showFace) {
-        c.fillStyle = '#22c55e';
-        c.fillRect(0, -3, 6, 2);
+        c.fillStyle = 'rgba(34, 197, 94, 0.82)';
+        c.fillRect(0, -3.5, 7, 3);
+        c.fillStyle = '#e2e8f0';
+        c.fillRect(-3.5, -3.2, 3.5, 3);
       }
     } else if (animeId === 'zoro') {
       if (showHair) {
-        drawHairCapBase(c, '#15803d', '#4ade80', false);
-        c.fillStyle = '#16a34a';
+        // Compact rough textured Moss-Green ("Marimo") buzz-spikes wrapping tight to head
+        c.fillStyle = '#14532d';
         c.beginPath();
-        c.moveTo(-8.5, -6);
-        c.lineTo(-9.5, -12.5); c.lineTo(-4.5, -10.5);
-        c.lineTo(-1, -14); c.lineTo(2.5, -10.5);
-        c.lineTo(7, -12.5); c.lineTo(6.5, -7);
+        c.moveTo(-8.2, 2);
+        c.lineTo(-9.2, -5); c.lineTo(-7.5, -11.5);
+        c.lineTo(-4, -10); c.lineTo(-1, -13);
+        c.lineTo(2.5, -10); c.lineTo(6.5, -11.5);
+        c.lineTo(7.5, -6); c.lineTo(4.5, -5.2);
+        c.quadraticCurveTo(0, -6.8, -4.5, -4.5);
+        c.lineTo(-5, 2);
         c.closePath();
         c.fill();
+        c.fillStyle = '#22c55e';
+        c.fillRect(-5, -10.5, 3, 2);
+        c.fillRect(0, -11.5, 3, 2);
       }
       if (showFace) {
         c.fillStyle = '#0f172a';
-        c.fillRect(0, -3, 2, 5);
+        c.fillRect(0, -3, 1.8, 5);
         c.fillStyle = '#facc15';
-        c.fillRect(-4, 4, 2, 3);
+        c.fillRect(-4.5, 4, 1.4, 1.6);
+        c.fillRect(-4.5, 6, 1.4, 1.6);
+        c.fillRect(-4.5, 8, 1.4, 1.6);
       }
     } else if (animeId === 'levi') {
       if (showHair) {
-        drawHairCapBase(c, '#0f172a', '#475569', false);
-        c.fillStyle = '#334155';
-        c.fillRect(-8.2, -3, 3.2, 5.5);
-        c.fillStyle = '#0f172a';
-        c.fillRect(3.5, -6.5, 4.5, 3);
+        // Razor-straight parted sleek curtain bangs framing forehead + high shaved dark undercut nape
+        c.fillStyle = '#475569';
+        c.fillRect(-7.5, -5, 3.5, 9.5);
+        c.fillStyle = '#090d16';
+        c.beginPath();
+        c.moveTo(-8.8, -5.5);
+        c.quadraticCurveTo(-8.2, -10.8, 0, -10.8);
+        c.quadraticCurveTo(8, -10.8, 8.8, -5.5);
+        c.lineTo(7.5, 0.5);
+        c.lineTo(4.8, -4.5);
+        c.lineTo(1.8, -1.5);
+        c.lineTo(0, -5.5);
+        c.lineTo(-2.8, -1);
+        c.lineTo(-5.2, -4.5);
+        c.closePath();
+        c.fill();
+        c.strokeStyle = '#334155';
+        c.lineWidth = 0.85;
+        c.beginPath();
+        c.moveTo(-4, -9.2); c.quadraticCurveTo(0, -10, 4.5, -8.5);
+        c.stroke();
       }
     } else if (animeId === 'ichigo') {
       if (showHair) {
-        drawHairCapBase(c, '#ea580c', '#fed7aa', true);
-        c.fillStyle = '#f97316';
+        // Wild forward-spiking punk tangerine-orange hair fanning over brow AND spiky nape
+        c.fillStyle = '#ea580c';
         c.beginPath();
-        c.moveTo(-9, -6);
-        c.lineTo(-12, -11); c.lineTo(-7, -11);
-        c.lineTo(-6.5, -15); c.lineTo(-1.5, -11.5);
-        c.lineTo(2, -15); c.lineTo(5, -11);
-        c.lineTo(8.5, -11.5); c.lineTo(6.5, -7);
+        c.moveTo(-9.5, 6);
+        c.lineTo(-12.5, 2); c.lineTo(-9, -2.5);
+        c.lineTo(-13, -7); c.lineTo(-8.5, -9.5);
+        c.lineTo(-9.5, -14.5); c.lineTo(-4, -11.5);
+        c.lineTo(0, -15.8); c.lineTo(4, -11.5);
+        c.lineTo(9.5, -12.5); c.lineTo(7.5, -7.5);
+        c.lineTo(10.5, -4); c.lineTo(6.5, -2.5);
+        c.lineTo(4, -5); c.lineTo(-4, -4.5);
+        c.lineTo(-5, 6);
         c.closePath();
         c.fill();
+        c.fillStyle = '#fdba74';
+        c.fillRect(-1.5, -13.5, 2, 3.2);
+        c.fillRect(5.5, -10, 2, 2.5);
       }
     } else if (animeId === 'sukuna') {
       if (showHair) {
-        drawHairCapBase(c, '#f43f5e', '#fecdd3', false);
+        // Slicked-back swept sakura-pink hair + shaved dark undercut back (cleanly off forehead!)
+        c.fillStyle = '#18181b';
+        c.fillRect(-7.8, -4.5, 3.5, 8);
         c.fillStyle = '#fb7185';
         c.beginPath();
-        c.moveTo(-9, -6);
-        c.lineTo(-12, -11); c.lineTo(-6.5, -11);
-        c.lineTo(-5.5, -14.5); c.lineTo(0, -11.5);
-        c.lineTo(4.5, -14); c.lineTo(7, -8.5);
+        c.moveTo(-5, -5.5);
+        c.quadraticCurveTo(-2, -10.5, 6.5, -9);
+        c.lineTo(4, -12.5);
+        c.lineTo(-2, -14.8);
+        c.lineTo(-7.5, -14);
+        c.lineTo(-12.5, -10.5);
+        c.lineTo(-9, -7);
+        c.lineTo(-12.5, -4.5);
+        c.lineTo(-6.5, -3.5);
         c.closePath();
         c.fill();
+        c.fillStyle = '#be123c';
+        c.fillRect(-9, -7, 4, 2.5);
       }
       if (showFace) {
         c.fillStyle = '#0f172a';
-        c.fillRect(1, -6, 5, 2);
-        c.fillRect(-1, 3, 3, 2);
-        c.fillRect(4, 3, 3, 2);
+        c.fillRect(1, -6.5, 5.5, 2);
+        c.fillRect(-1, 3, 3, 1.8);
+        c.fillRect(4, 3, 3, 1.8);
       }
     } else if (animeId === 'kakashi') {
       if (showHair) {
-        drawHairCapBase(c, '#cbd5e1', '#ffffff', true);
-        c.fillStyle = '#e2e8f0';
+        // Tall gravity-defying silver-white locks tilted dramatically up-left (~45 deg sweep) + tilted Konoha headband
+        c.fillStyle = '#cbd5e1';
         c.beginPath();
-        c.moveTo(-9.5, -6);
-        c.lineTo(-13.5, -11); c.lineTo(-8, -11.5);
-        c.lineTo(-7, -16); c.lineTo(-1, -12.5);
-        c.lineTo(3, -15.5); c.lineTo(6, -11);
-        c.lineTo(8.5, -10.5); c.lineTo(6, -7);
+        c.moveTo(-8, 4);
+        c.lineTo(-12.5, -4); c.lineTo(-14.5, -10);
+        c.lineTo(-9, -12.5); c.lineTo(-11.5, -17.5);
+        c.lineTo(-5, -14.5); c.lineTo(-2.5, -18);
+        c.lineTo(2, -13); c.lineTo(6.5, -14);
+        c.lineTo(7, -8.5);
         c.closePath();
         c.fill();
+        c.fillStyle = '#f8fafc';
+        c.beginPath();
+        c.moveTo(-10, -10); c.lineTo(-9.5, -16); c.lineTo(-4.5, -13);
+        c.lineTo(-2.2, -16.5); c.lineTo(1.2, -12);
+        c.closePath();
+        c.fill();
+        // Slanted Konoha headband covering left brow
+        c.save();
+        c.rotate(-0.18);
         c.fillStyle = '#1e3a8a';
-        c.fillRect(-7.5, -7.8, 15, 3);
+        c.fillRect(-7.5, -7.2, 16, 3.2);
         c.fillStyle = '#94a3b8';
-        c.fillRect(1, -7.6, 6.2, 2.8);
+        c.fillRect(1.5, -7.0, 6.2, 2.8);
+        c.restore();
       }
       if (showFace) {
         c.fillStyle = '#0f172a';
-        c.fillRect(-2, 2, 11, 7);
+        c.fillRect(-2, 1.8, 11.5, 7.2);
         c.fillRect(1, -3, 6, 3);
       }
     } else if (animeId === 'killua') {
       if (showHair) {
-        drawHairCapBase(c, '#e2e8f0', '#ffffff', true);
-        c.fillStyle = '#f8fafc';
+        // Fluffy layered snow-white wolf-cut locks hugging temple & jawline + crackling cyan Godspeed sparks!
+        c.fillStyle = '#cbd5e1';
         c.beginPath();
-        c.moveTo(-9.5, 0);
-        c.lineTo(-12.5, -5); c.lineTo(-8.5, -7.5);
-        c.lineTo(-11, -12.5); c.lineTo(-5.5, -11);
-        c.lineTo(-3, -15); c.lineTo(1.5, -11.5);
-        c.lineTo(6, -13.5); c.lineTo(7, -8);
+        c.moveTo(-9, 7);
+        c.lineTo(-13.5, 3); c.lineTo(-10.5, -2.5);
+        c.lineTo(-14, -7.5); c.lineTo(-9, -9.5);
+        c.lineTo(-10.5, -14.5); c.lineTo(-4.5, -11.5);
+        c.lineTo(-1, -15.5); c.lineTo(3, -11);
+        c.lineTo(7.8, -12); c.lineTo(7.5, -6);
+        c.lineTo(9.5, -2); c.lineTo(6.5, -2.5);
+        c.lineTo(5, -5.5); c.lineTo(-4.5, -4);
+        c.lineTo(-5, 7);
         c.closePath();
         c.fill();
-        c.fillStyle = '#38bdf8';
-        c.fillRect(-12, -9.5, 2, 2);
-        c.fillRect(7.5, -10, 2, 2);
+        c.fillStyle = '#ffffff';
+        c.beginPath();
+        c.moveTo(-8, -7); c.lineTo(-8.8, -12.5); c.lineTo(-3.8, -10);
+        c.lineTo(-1, -13.5); c.lineTo(2.5, -9.5); c.lineTo(5.8, -9);
+        c.closePath();
+        c.fill();
+        // Cyan Godspeed lightning sparks
+        c.strokeStyle = '#38bdf8';
+        c.lineWidth = 1.0;
+        c.beginPath();
+        c.moveTo(-13.5, -10.5); c.lineTo(-11.5, -12.5); c.lineTo(-12.5, -9);
+        c.moveTo(8, -11.5); c.lineTo(10, -13.5); c.lineTo(9, -10);
+        c.stroke();
       }
     }
     c.restore();
