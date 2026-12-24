@@ -1722,17 +1722,29 @@
           }
         }
       }
-      // Update WebGL texture sampling cleanly for stadium/menu backgrounds when switching preset
-      if (rt.D && rt.D.H && rt.D.textures_by_src) {
+      // Keep native default stadium backgrounds (t15) intact; smoothly filter WebGL textures when mul >= 2
+      if (rt.D && rt.D.H) {
         try {
           const gl = rt.D.H;
           const flt = g.mul >= 2 ? gl.LINEAR : gl.NEAREST;
-          for (const k in rt.D.textures_by_src) {
-            const tx = rt.D.textures_by_src[k];
-            if (tx) {
-              gl.bindTexture(gl.TEXTURE_2D, tx);
-              gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, flt);
-              gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, flt);
+          const setGlFilter = (tx) => {
+            if (!tx) return;
+            gl.bindTexture(gl.TEXTURE_2D, tx);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, flt);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, flt);
+          };
+          if (rt.D.textures_by_src) {
+            for (const k in rt.D.textures_by_src) setGlFilter(rt.D.textures_by_src[k]);
+          }
+          const t15Type = state.types && state.types['t15'];
+          if (t15Type && Array.isArray(t15Type.i)) {
+            for (let i = 0; i < t15Type.i.length; i++) {
+              const ins = t15Type.i[i];
+              if (!ins) continue;
+              if (ins.Ek) setGlFilter(ins.Ek);
+              if (ins.Fa && Array.isArray(ins.Fa.frames)) {
+                for (let fi = 0; fi < ins.Fa.frames.length; fi++) setGlFilter(ins.Fa.frames[fi] && ins.Fa.frames[fi].U);
+              }
             }
           }
           gl.bindTexture(gl.TEXTURE_2D, null);
@@ -7705,7 +7717,7 @@
   // =========================================================================
   // TRUE IN-ENGINE CONSTRUCT 2 SPRITE TEXTURE SKIN SYSTEM (CANVAS 2D + WEBGL)
   // =========================================================================
-  const C2_PART_KINDS = { t3: 'head', t4: 'body', t5: 'arm', t6: 'arm', t7: 'leg', t8: 'leg', t50: 'hair', t1: 'ball', t11: 'goal0', t12: 'goal1', t15: 'stadium' };
+  const C2_PART_KINDS = { t3: 'head', t4: 'body', t5: 'arm', t6: 'arm', t7: 'leg', t8: 'leg', t50: 'hair', t1: 'ball', t11: 'goal0', t12: 'goal1' };
   const _c2PartCanvasCache = new Map();
   const _c2WebGLTexCache = new WeakMap();
   const _ballTrail = [];
@@ -7800,128 +7812,6 @@
     const gPreset = gOverride || getGraphicsPreset();
     const qMul = Math.max(1, gPreset.mul | 0);
     const detail = gPreset.detail | 0;
-
-    if (kind === 'stadium') {
-      if (detail < 1) return null;
-      const arenaReady = Boolean(previewImgs.arenaBg && previewImgs.arenaBg.complete && previewImgs.arenaBg.naturalWidth);
-      const cacheKey = `stadium|${gPreset.id}|${qMul}`;
-      if (_c2PartCanvasCache.has(cacheKey)) return _c2PartCanvasCache.get(cacheKey);
-      const W = 500, H = 286;
-      const c = document.createElement('canvas');
-      c.width = W * qMul;
-      c.height = H * qMul;
-      const cx = c.getContext('2d');
-      cx.save();
-      cx.scale(qMul, qMul);
-      cx.imageSmoothingEnabled = true;
-      if (cx.imageSmoothingQuality !== undefined) cx.imageSmoothingQuality = detail >= 2 ? 'high' : 'medium';
-
-      if (detail >= 2 && arenaReady) {
-        // ULTRA REALISTA: Full 3D stadium stands, floodlights & night atmosphere composited from arenaBg
-        const aW = previewImgs.arenaBg.naturalWidth;
-        const aH = previewImgs.arenaBg.naturalHeight;
-        cx.drawImage(previewImgs.arenaBg, 0, 0, aW, Math.round(aH * 0.475), 0, 0, W, 166);
-        // Subtle top vignette so HUD scoreboard & names remain high-contrast
-        const topVig = cx.createLinearGradient(0, 0, 0, 166);
-        topVig.addColorStop(0, 'rgba(2, 6, 23, 0.52)');
-        topVig.addColorStop(0.35, 'rgba(2, 6, 23, 0.14)');
-        topVig.addColorStop(1, 'rgba(2, 6, 23, 0.22)');
-        cx.fillStyle = topVig;
-        cx.fillRect(0, 0, W, 166);
-      } else {
-        // NITIDO HD PRO: Crisp architectural stadium sky, stands, and floodlight halos
-        const skyG = cx.createLinearGradient(0, 0, 0, 165);
-        skyG.addColorStop(0, '#020617');
-        skyG.addColorStop(0.55, '#0f172a');
-        skyG.addColorStop(1, '#1e293b');
-        cx.fillStyle = skyG;
-        cx.fillRect(0, 0, W, 165);
-
-        cx.strokeStyle = 'rgba(148, 163, 184, 0.24)';
-        cx.lineWidth = 2.2;
-        cx.beginPath();
-        cx.moveTo(0, 56);
-        cx.quadraticCurveTo(250, 10, 500, 56);
-        cx.stroke();
-        const standG = cx.createLinearGradient(0, 62, 0, 160);
-        standG.addColorStop(0, '#0f172a');
-        standG.addColorStop(1, '#1e293b');
-        cx.fillStyle = standG;
-        cx.fillRect(0, 62, W, 98);
-        for (let row = 0; row < 10; row++) {
-          const sy = 68 + row * 8.6;
-          cx.fillStyle = row % 2 === 0 ? 'rgba(30, 41, 59, 0.65)' : 'rgba(15, 23, 42, 0.72)';
-          cx.fillRect(0, sy, W, 4);
-          for (let sx = (row % 2) * 4; sx < W; sx += 7.5) {
-            const seed = ((sx * 19 + row * 73) % 97);
-            cx.fillStyle = seed < 14 ? '#ef4444' : (seed < 28 ? '#3b82f6' : (seed < 38 ? '#facc15' : (seed < 45 ? '#ffffff' : 'rgba(148,163,184,0.42)')));
-            cx.beginPath();
-            cx.arc(sx, sy + 1.5, 1.3, 0, Math.PI * 2);
-            cx.fill();
-          }
-        }
-        const drawTowerLight = (lx, ly) => {
-          const glow = cx.createRadialGradient(lx, ly, 3, lx, ly, 86);
-          glow.addColorStop(0, 'rgba(255, 255, 255, 0.96)');
-          glow.addColorStop(0.18, 'rgba(254, 240, 138, 0.52)');
-          glow.addColorStop(0.55, 'rgba(186, 230, 253, 0.16)');
-          glow.addColorStop(1, 'rgba(0,0,0,0)');
-          cx.fillStyle = glow;
-          cx.fillRect(lx - 90, ly - 90, 180, 180);
-        };
-        drawTowerLight(95, 58);
-        drawTowerLight(405, 58);
-      }
-
-      // Stadium LED Perimeter Boards along horizon
-      cx.fillStyle = '#020617';
-      cx.fillRect(0, 155, W, 10);
-      const ledColors = ['#0ea5e9', '#16a34a', '#eab308', '#dc2626', '#2563eb'];
-      for (let bx = 0; bx < W; bx += 50) {
-        const lg = cx.createLinearGradient(bx, 156, bx + 48, 164);
-        lg.addColorStop(0, ledColors[(bx / 50) % ledColors.length]);
-        lg.addColorStop(1, '#0f172a');
-        cx.fillStyle = lg;
-        cx.fillRect(bx + 1, 156, 46, 7);
-      }
-
-      // Lush High-Definition Football Pitch Turf & Mowing Stripes (y: 164..286)
-      const turfG = cx.createLinearGradient(0, 164, 0, H);
-      turfG.addColorStop(0, '#14532d');
-      turfG.addColorStop(0.35, '#15803d');
-      turfG.addColorStop(0.82, '#166534');
-      turfG.addColorStop(1, '#052e16');
-      cx.fillStyle = turfG;
-      cx.fillRect(0, 164, W, H - 164);
-      for (let sx = 0; sx < W; sx += 44) {
-        cx.fillStyle = ((sx / 44) % 2 === 0) ? 'rgba(74, 222, 128, 0.14)' : 'rgba(5, 46, 22, 0.16)';
-        cx.fillRect(sx, 164, 22, H - 164);
-      }
-      if (detail >= 2) {
-        // Subtle stadium pitch depth lighting & crisp fine turf sheen
-        const spotTurf = cx.createRadialGradient(250, 215, 20, 250, 215, 230);
-        spotTurf.addColorStop(0, 'rgba(134, 239, 172, 0.15)');
-        spotTurf.addColorStop(1, 'rgba(0, 0, 0, 0)');
-        cx.fillStyle = spotTurf;
-        cx.fillRect(0, 164, W, H - 164);
-      }
-      // Crisp white chalk lines (far touchline, halfway line, front border, center circle)
-      cx.strokeStyle = 'rgba(255, 255, 255, 0.82)';
-      cx.lineWidth = 1.6;
-      cx.beginPath();
-      cx.moveTo(0, 166); cx.lineTo(W, 166);
-      cx.moveTo(W / 2, 166); cx.lineTo(W / 2, H);
-      cx.moveTo(0, 260); cx.lineTo(W, 260);
-      cx.stroke();
-      cx.strokeStyle = 'rgba(255, 255, 255, 0.48)';
-      cx.lineWidth = 1.2;
-      cx.beginPath();
-      cx.ellipse(W / 2, 220, 48, 13, 0, 0, Math.PI * 2);
-      cx.stroke();
-      cx.restore();
-      if (detail < 2 || arenaReady) _c2PartCanvasCache.set(cacheKey, c);
-      return c;
-    }
 
     if (kind === 'ball') {
       if (detail < 1) return null;
@@ -8449,7 +8339,7 @@
       const kind = C2_PART_KINDS[tname];
       if (!kind || !inst.Hb) return null;
       const gPreset = getGraphicsPreset();
-      if (kind === 'ball' || kind === 'goal0' || kind === 'goal1' || kind === 'stadium') {
+      if (kind === 'ball' || kind === 'goal0' || kind === 'goal1') {
         if (gPreset.detail < 1) return null;
         const baked = getBakedC2PartCanvas(kind, null, 0, gPreset);
         if (!baked) return null;
@@ -10103,6 +9993,18 @@
 
     if (rt.ja.name === 'partita') {
       hookC2SpriteSkins();
+      const t15Inst = state.types['t15'] && state.types['t15'].i && state.types['t15'].i[0];
+      const gCurP = getGraphicsPreset();
+      if (t15Inst && t15Inst._swcGfxId !== gCurP.id && rt.D && rt.D.H && t15Inst.Ek) {
+        try {
+          const gl = rt.D.H, flt = gCurP.mul >= 2 ? gl.LINEAR : gl.NEAREST;
+          gl.bindTexture(gl.TEXTURE_2D, t15Inst.Ek);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, flt);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, flt);
+          gl.bindTexture(gl.TEXTURE_2D, null);
+          t15Inst._swcGfxId = gCurP.id;
+        } catch (_) { }
+      }
       // Prevent Construct 2's native P1 arrow (t13) from showing when J2 or Online Guest is aiming
       const t13 = state.types['t13'];
       if (t13 && t13.i && t13.i[0]) {
@@ -10156,33 +10058,10 @@
       const activeP1 = state.camMode === 'jugador' ? getCameraPlayerBody(0) : getActivePlayerBody(0);
       const activeP2 = getActivePlayerBody(1);
 
-      // AI Realistic Stadium Environment Engine (HD PRO 2X & ULTRA REALISTA 3X)
+      // Dynamic 3D ground contact shadows + speed trail (default stadium background always preserved)
       const gMatch = getGraphicsPreset();
       if (gMatch.detail >= 1) {
-        const Wp = 700 * (state.pitchScale || 1);
         octx.save();
-        // Volumetric stadium floodlight beams in ULTRA REALISTA (detail >= 2)
-        if (gMatch.detail >= 2) {
-          octx.globalCompositeOperation = 'screen';
-          const drawSpot = (lx) => {
-            const gBeam = octx.createRadialGradient(lx, 24, 12, lx + 30, 210, 270);
-            gBeam.addColorStop(0, 'rgba(254, 249, 195, 0.10)');
-            gBeam.addColorStop(0.65, 'rgba(186, 230, 253, 0.03)');
-            gBeam.addColorStop(1, 'rgba(0,0,0,0)');
-            octx.fillStyle = gBeam;
-            octx.beginPath();
-            octx.moveTo(lx - 24, 16);
-            octx.lineTo(lx + 24, 16);
-            octx.lineTo(lx + 170, 360);
-            octx.lineTo(lx - 150, 360);
-            octx.closePath();
-            octx.fill();
-          };
-          drawSpot(Math.round(Wp * 0.24));
-          drawSpot(Math.round(Wp * 0.76));
-          octx.globalCompositeOperation = 'source-over';
-        }
-
         // Dynamic 3D ground contact shadows under all players & soccer ball
         const groundY = 357;
         const drawContactShadow = (ox, oy, baseRx) => {
