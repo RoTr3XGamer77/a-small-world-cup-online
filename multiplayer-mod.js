@@ -94,9 +94,9 @@
   const TOURNAMENT_NATIONS = REGION_PRESETS[0].nations;
   const CAM_PRESETS = ['pelota', 'jugador', 'completa'];
   const GRAPHICS_PRESETS = [
-    { id: 'clasico', label: 'RETRO ORIGINAL', short: 'CLASICO 1X', mul: 1, detail: 0, color: '#94a3b8', bg: 'rgba(15, 23, 42, 0.88)' },
-    { id: 'intermedio', label: 'NITIDO HD PRO', short: 'HD 2X (+200%)', mul: 2, detail: 1, color: '#38bdf8', bg: 'rgba(12, 74, 110, 0.90)' },
-    { id: 'maximo', label: 'ULTRA REALISTA', short: 'IA 3X (+300%)', mul: 3, detail: 2, color: '#facc15', bg: 'rgba(20, 83, 45, 0.92)' }
+    { id: 'clasico', label: 'CLASICA', short: '1X', mul: 1, detail: 0, color: '#94a3b8', bg: 'rgba(15, 23, 42, 0.88)' },
+    { id: 'intermedio', label: 'MEDIA', short: 'HD', mul: 1.5, detail: 1, color: '#38bdf8', bg: 'rgba(12, 74, 110, 0.90)' },
+    { id: 'maximo', label: 'ALTA', short: 'HD+', mul: 2, detail: 2, color: '#facc15', bg: 'rgba(20, 83, 45, 0.92)' }
   ];
   const SKIN_PRESETS = [
     { id: 'clasico', label: 'CLÁSICO', t0s: null, t1s: null },
@@ -521,12 +521,12 @@
         if (a > 0 && f > 0 && !this.tQ) {
           // Keep devicePixelRatio >= minDpr consistently so Construct 2's pointer transform stays 1:1 with canvas pixels
           const minDpr = Math.max(natDpr, 702 / Math.max(1, a), 402 / Math.max(1, f));
-          if (g.mul >= 3) {
-            this.devicePixelRatio = Math.min(3.5, Math.max(minDpr, 2.25));
-          } else if (g.mul === 2) {
-            this.devicePixelRatio = Math.min(2.25, Math.max(minDpr, 1.5));
+          if (g.id === 'maximo') {
+            this.devicePixelRatio = Math.min(2.6, Math.max(minDpr, 1.85));
+          } else if (g.id === 'intermedio') {
+            this.devicePixelRatio = Math.min(2.0, Math.max(minDpr, 1.35));
           } else {
-            this.devicePixelRatio = Math.min(2.75, minDpr);
+            this.devicePixelRatio = Math.min(2.5, minDpr);
           }
         } else {
           this.devicePixelRatio = natDpr;
@@ -1749,17 +1749,19 @@
     syncOverlayRect();
   }
 
+  let _cachedC2Canvas = null;
+  let _lastOvCssText = '';
   function cycleGraphics() {
     state.graphicsIdx = (state.graphicsIdx + 1) % GRAPHICS_PRESETS.length;
     _c2PartCanvasCache.clear();
     saveSettings();
     applyGraphicsEngine(true);
     const g = getGraphicsPreset();
-    showInGameToast(`🎬 IA GRAFICOS: ${g.label} (${g.short})`, 2000);
+    showInGameToast(`CALIDAD: ${g.label}`, 1400);
   }
 
   function syncOverlayRect() {
-    const c2 = document.getElementById('c2canvas');
+    const c2 = (_cachedC2Canvas && _cachedC2Canvas.isConnected) ? _cachedC2Canvas : (_cachedC2Canvas = document.getElementById('c2canvas'));
     if (!c2) return null;
     const r = c2.getBoundingClientRect();
     if (r.width <= 0 || r.height <= 0) return null;
@@ -1767,16 +1769,20 @@
     const baseW = (rt && rt.O) ? rt.O : 700;
     const baseH = (rt && rt.N) ? rt.N : 400;
     const g = getGraphicsPreset();
-    // Scale overlay pixels cleanly by max(graphics preset, UI crispness multiplier)
-    const mul = Math.max(g.mul || 1, state.lobbyOpen ? 3 : ((state.teamDrawAnim || (state.tournament && state.tournament.overlayOpen)) ? 2 : 1));
-    const lw = baseW * mul;
-    const lh = baseH * mul;
+    const mul = state.lobbyOpen
+      ? 2
+      : ((state.teamDrawAnim || (state.tournament && state.tournament.overlayOpen)) ? Math.max(1.5, g.mul || 1) : (g.mul || 1));
+    const lw = Math.round(baseW * mul);
+    const lh = Math.round(baseH * mul);
     if (overlay.width !== lw || overlay.height !== lh) {
       overlay.width = lw;
       overlay.height = lh;
     }
-    const rectCss = `left:${r.left}px;top:${r.top}px;width:${r.width}px;height:${r.height}px;`;
-    overlay.style.cssText = 'position:fixed;pointer-events:none;z-index:900;' + (g.mul === 1 ? 'image-rendering:pixelated;' : 'image-rendering:auto;') + rectCss;
+    const rectCss = `position:fixed;pointer-events:none;z-index:900;image-rendering:${g.mul === 1 ? 'pixelated' : 'auto'};left:${r.left}px;top:${r.top}px;width:${r.width}px;height:${r.height}px;`;
+    if (_lastOvCssText !== rectCss) {
+      _lastOvCssText = rectCss;
+      overlay.style.cssText = rectCss;
+    }
     return r;
   }
 
@@ -3356,14 +3362,12 @@
       return;
     }
 
-    // Prevent Construct 2 goal slow-motion (rt.Je < 1) from getting stuck across online rounds
+    // Eliminate stuck Construct 2 slow-motion (rt.Je < 1) immediately during normal play & on Online Guests
     if (rt.ja.name === 'partita') {
       if (typeof rt.Je === 'number' && rt.Je < 0.99) {
-        const now = performance.now();
-        if (!state._slowMoStartedAt) state._slowMoStartedAt = now;
-        const enteredRecently = state.partitaEnteredAt && (now - state.partitaEnteredAt < 1200);
-        const stuckTooLong = !state.goalActive && (now - state._slowMoStartedAt > 1800);
-        if (enteredRecently || stuckTooLong) {
+        const isOnlineGuest = state.mode === 'online' && state.role === 'guest';
+        const allowGoalSlowMo = state.goalActive && !state._goalLimitReached && !state._timeEndReached && !(state._goalRestartingUntil && now < state._goalRestartingUntil);
+        if (isOnlineGuest || (!allowGoalSlowMo && !state.roundBreak && !state.teamDrawAnim)) {
           rt.Je = 1;
           state._slowMoStartedAt = 0;
         }
@@ -5187,17 +5191,17 @@
     for (let i = 0; i < 16; i++) {
       steps.push(Math.floor(Math.random() * NATIVE_FLAGS.length));
     }
-    steps.push(myFlag % NATIVE_FLAGS.length);
+    steps.push(oppFlag % NATIVE_FLAGS.length);
     const isOfflinePick = Boolean(t.isOffline && t.isOffline === true);
     state.teamDrawAnim = {
       startedAt: now,
-      until: now + (isOfflinePick ? 3600000 : 1650),
+      until: now + (isOfflinePick ? 3600000 : 3000),
       stage: isOfflinePick ? 'pick' : 'spin',
       pickWho: 1,
       p1Picked: false,
       p2Picked: false,
       steps,
-      finalSlot: myFlag % NATIVE_FLAGS.length,
+      finalSlot: (isOfflinePick ? myFlag : oppFlag) % NATIVE_FLAGS.length,
       p1FlagIdx: myFlag,
       p2FlagIdx: p2Flag,
       oppFlagIdx: oppFlag,
@@ -5329,7 +5333,7 @@
           lockRivalRouletteTarget();
           td.stage = 'spin';
           td.startedAt = performance.now();
-          td.until = performance.now() + 1450;
+          td.until = performance.now() + 3000;
           playGameSound('drum-roll', -4);
         }
         return;
@@ -5354,7 +5358,7 @@
           lockRivalRouletteTarget();
           td.stage = 'spin';
           td.startedAt = performance.now();
-          td.until = performance.now() + 1400;
+          td.until = performance.now() + 3000;
           playGameSound('drum-roll', -4);
         }
         return;
@@ -6330,8 +6334,8 @@
       }
     });
 
-    // Adaptive 48ms buffered interpolation to absorb Wi-Fi jitter on mobile devices smoothly
-    const renderTime = now - 48;
+    // Fast responsive interpolation buffer (26ms instead of sluggish 48ms) & clamp extrapolation cleanly
+    const renderTime = now - 26;
     let snapA = buf[0];
     let snapB = latest;
     for (let i = 0; i < buf.length - 1; i++) {
@@ -6348,7 +6352,7 @@
 
     const span = snapB._recvAt - snapA._recvAt;
     const rawAlpha = span > 1 ? (renderTime - snapA._recvAt) / span : 1;
-    const alpha = clamp(rawAlpha, 0, 1.25);
+    const alpha = clamp(rawAlpha, 0, 1.05);
     const arrsA = snapA.o;
     const arrsB = snapB.o;
     if (!arrsA || !arrsB) return;
@@ -6363,10 +6367,15 @@
       for (let i = 0; i < count; i++) {
         const inst = t.i[i];
         if (SYNC_TYPES[ti] === 't1' && inst.me) inst.me = false;
-        if (inst.X && inst.X[0] && inst.X[0].enabled) {
-          inst.X[0].enabled = false;
-          if (inst.X[0].body && typeof inst.X[0].body.Ef === 'function') {
-            try { inst.X[0].body.Ef(false); } catch (_) { }
+        if (inst.X) {
+          for (let xi = 0; xi < inst.X.length; xi++) {
+            const beh = inst.X[xi];
+            if (beh && beh.enabled) {
+              beh.enabled = false;
+              if (beh.body && typeof beh.body.Ef === 'function') {
+                try { beh.body.Ef(false); } catch (_) { }
+              }
+            }
           }
         }
         const idx = i * 3;
@@ -6464,14 +6473,12 @@
       return;
     }
 
-    // Prevent Construct 2 goal slow-motion (rt.Je < 1) from getting stuck across online rounds
+    // Eliminate stuck Construct 2 slow-motion (rt.Je < 1) immediately during normal play & on Online Guests
     if (rt.ja.name === 'partita') {
       if (typeof rt.Je === 'number' && rt.Je < 0.99) {
-        const now = performance.now();
-        if (!state._slowMoStartedAt) state._slowMoStartedAt = now;
-        const enteredRecently = state.partitaEnteredAt && (now - state.partitaEnteredAt < 1200);
-        const stuckTooLong = !state.goalActive && (now - state._slowMoStartedAt > 1800);
-        if (enteredRecently || stuckTooLong) {
+        const isOnlineGuest = state.mode === 'online' && state.role === 'guest';
+        const allowGoalSlowMo = state.goalActive && !state._goalLimitReached && !state._timeEndReached && !(state._goalRestartingUntil && now < state._goalRestartingUntil);
+        if (isOnlineGuest || (!allowGoalSlowMo && !state.roundBreak && !state.teamDrawAnim)) {
           rt.Je = 1;
           state._slowMoStartedAt = 0;
         }
@@ -10309,7 +10316,7 @@
         );
         const gPerf = getGraphicsPreset();
         drawGamePixelBtn(
-          `ia: ${gPerf.label}`,
+          `calidad: ${gPerf.label.toLowerCase()}`,
           478, 308, 190, 34,
           gPerf.color,
           gPerf.bg,
@@ -10440,7 +10447,7 @@
       const p2Edit = state.editingField === 'p2name';
       const p2Cur = p2Edit && (((now / 420) | 0) % 2 === 0) ? '_' : '';
       drawGameBtn(`NOMBRE J2: ${state.p2Name}${p2Cur}`, 514, 176, 170, 34, p2Edit ? 'rgba(113, 63, 18, 0.92)' : null, '#fde047');
-      // 3-Level AI Realistic Graphics selector in AJUSTES right column
+      // Clean 3-tier Graphics Quality selector in AJUSTES right column
       const gSet = getGraphicsPreset();
       octx.save();
       octx.fillStyle = gSet.bg;
@@ -10453,14 +10460,11 @@
       octx.textAlign = 'center';
       octx.textBaseline = 'middle';
       octx.fillStyle = '#cbd5e1';
-      octx.font = '800 8px system-ui, sans-serif';
-      octx.fillText('IA GRAFICOS REALISTA', 599, 231);
+      octx.font = '800 8.5px system-ui, sans-serif';
+      octx.fillText('CALIDAD GRAFICA', 599, 232);
       octx.fillStyle = gSet.color;
-      octx.font = '900 11px system-ui, sans-serif';
-      octx.fillText(gSet.label, 599, 244);
-      octx.fillStyle = '#f8fafc';
-      octx.font = '700 8px system-ui, sans-serif';
-      octx.fillText(gSet.short, 599, 256);
+      octx.font = '900 12px system-ui, sans-serif';
+      octx.fillText(gSet.label, 599, 248);
       octx.restore();
       if (state.animeGalleryOpen) {
         renderAnimeGalleryModal(now);
@@ -10481,8 +10485,8 @@
       octx.lineWidth = 3;
       octx.fillStyle = '#f8fafc';
       octx.font = '700 12px system-ui, sans-serif';
-      octx.strokeText('Fan Game: Rodrigo Galvez', 196, 176);
-      octx.fillText('Fan Game: Rodrigo Galvez', 196, 176);
+      octx.strokeText('Fan Game: RoTr3XGamer77', 196, 176);
+      octx.fillText('Fan Game: RoTr3XGamer77', 196, 176);
       octx.restore();
     }
 
