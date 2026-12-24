@@ -7298,57 +7298,70 @@
     c.save();
     c.translate(x, y);
     c.rotate(q || 0);
-    // Crisp retro pixel-art hair styles (no giant circles)
+    // Profile-aligned hair wrapping skull crown (dx:-7..+8, dy:-9..-4) & back nape (dx:-10..-5, dy:-5..+8) without blocking eye (dx:0..+6, dy:-2..+2)
     if (styleName === 'cresta') {
       c.fillStyle = '#dc2626';
-      c.fillRect(-2, -15, 4, 8);
-      c.fillRect(-3, -11, 6, 4);
+      c.fillRect(-5, -13, 8, 5);
+      c.fillRect(-7, -11, 4, 7);
+      c.fillRect(-3, -15, 5, 4);
+      c.fillStyle = '#991b1b';
+      c.fillRect(-8, -7, 3, 5);
     } else if (styleName === 'coletas') {
       c.fillStyle = '#78350f';
-      c.fillRect(-9, -10, 18, 4);
-      c.fillRect(-13, -7, 4, 12);
-      c.fillRect(9, -7, 4, 12);
+      c.fillRect(-7, -10, 14, 4);
+      c.fillRect(-10, -7, 4, 9);
+      c.fillRect(-14, -5, 4, 13);
+      c.fillRect(-4, -9, 3, 6);
       c.fillStyle = '#f43f5e';
-      c.fillRect(-12, -8, 3, 2);
-      c.fillRect(9, -8, 3, 2);
+      c.fillRect(-13, -6, 3, 2);
+      c.fillRect(-9, -7, 3, 2);
     } else if (styleName === 'melena') {
       c.fillStyle = '#92400e';
-      c.fillRect(-10, -11, 20, 5);
-      c.fillRect(-11, -7, 4, 17);
-      c.fillRect(7, -7, 4, 17);
+      c.fillRect(-7, -10, 15, 4);
+      c.fillRect(-11, -7, 6, 17);
+      c.fillRect(-7, -6, 3, 14);
+      c.fillRect(4, -7, 4, 3);
     } else if (styleName === 'coleta') {
       c.fillStyle = '#451a03';
-      c.fillRect(-9, -10, 18, 4);
-      c.fillRect(-13, -11, 5, 4);
-      c.fillRect(-15, -8, 4, 11);
+      c.fillRect(-7, -10, 15, 4);
+      c.fillRect(-9, -7, 4, 8);
+      c.fillRect(-14, -8, 5, 4);
+      c.fillRect(-16, -5, 4, 12);
       c.fillStyle = '#facc15';
-      c.fillRect(-11, -10, 2, 3);
+      c.fillRect(-11, -8, 2, 3);
     } else if (styleName === 'trenza') {
       c.fillStyle = '#713f12';
-      c.fillRect(-9, -10, 18, 4);
-      c.fillRect(-12, -7, 4, 4);
-      c.fillRect(-13, -3, 4, 4);
-      c.fillRect(-12, 1, 4, 4);
-      c.fillRect(-13, 5, 3, 4);
+      c.fillRect(-7, -10, 14, 4);
+      c.fillRect(-9, -7, 4, 6);
+      c.fillRect(-12, -4, 4, 4);
+      c.fillRect(-13, 0, 4, 4);
+      c.fillRect(-12, 4, 4, 4);
+      c.fillRect(-13, 8, 3, 4);
+      c.fillStyle = '#ec4899';
+      c.fillRect(-13, 9, 3, 2);
     } else if (styleName === 'puntas') {
       c.fillStyle = '#facc15';
-      c.fillRect(-8, -10, 16, 4);
-      c.fillRect(-7, -14, 3, 4);
-      c.fillRect(-1, -15, 3, 5);
-      c.fillRect(5, -14, 3, 4);
+      c.fillRect(-7, -10, 14, 4);
+      c.fillRect(-9, -7, 4, 7);
+      c.fillRect(-9, -13, 3, 4);
+      c.fillRect(-3, -15, 4, 5);
+      c.fillRect(4, -13, 4, 4);
     } else if (styleName === 'moño') {
       c.fillStyle = '#312e81';
-      c.fillRect(-9, -10, 18, 4);
-      c.fillRect(-4, -15, 8, 5);
+      c.fillRect(-7, -10, 14, 4);
+      c.fillRect(-9, -7, 3, 7);
+      c.fillRect(-10, -15, 7, 6);
       c.fillStyle = '#f43f5e';
-      c.fillRect(-4, -11, 8, 2);
+      c.fillRect(-10, -11, 7, 2);
     } else if (styleName === 'retro') {
       c.fillStyle = '#451a03';
-      c.fillRect(-10, -11, 18, 4);
-      c.fillRect(-11, -8, 4, 5);
+      c.fillRect(-8, -11, 16, 4);
+      c.fillRect(-9, -8, 4, 8);
+      c.fillRect(6, -10, 4, 3);
     } else if (styleName === 'rapado') {
-      c.fillStyle = 'rgba(15,23,42,0.55)';
-      c.fillRect(-9, -9, 18, 4);
+      c.fillStyle = 'rgba(15,23,42,0.62)';
+      c.fillRect(-7, -9, 14, 3);
+      c.fillRect(-8, -7, 3, 6);
     }
     c.restore();
   }
@@ -7510,205 +7523,201 @@
     if (animeId === 'goku') {
       if (showHair) {
         c.fillStyle = '#0f172a';
-        c.fillRect(-9, -11, 18, 5);
-        c.fillRect(-13, -10, 5, 4);
-        c.fillRect(8, -10, 5, 4);
-        c.fillRect(-11, -15, 5, 4);
-        c.fillRect(-2, -16, 5, 6);
-        c.fillRect(6, -15, 5, 4);
+        // Wrap back & crown cleanly + dynamic sweeping Saiyan back/top spikes
+        c.fillRect(-7, -11, 14, 5);
+        c.fillRect(-9, -8, 4, 9);
+        c.fillRect(-14, -9, 6, 4);
+        c.fillRect(-13, -13, 6, 4);
+        c.fillRect(-6, -14, 5, 5);
+        c.fillRect(1, -14, 5, 5);
+        c.fillRect(6, -12, 4, 3);
       }
     } else if (animeId === 'naruto') {
       if (showHair) {
         c.fillStyle = '#facc15';
-        c.fillRect(-10, -13, 20, 5);
-        c.fillRect(-8, -16, 4, 4);
-        c.fillRect(-1, -17, 4, 4);
-        c.fillRect(5, -15, 4, 4);
+        c.fillRect(-7, -12, 15, 5);
+        c.fillRect(-9, -8, 4, 7);
+        c.fillRect(-8, -15, 4, 4);
+        c.fillRect(-2, -16, 5, 4);
+        c.fillRect(4, -14, 4, 3);
         c.fillStyle = '#1e3a8a';
-        c.fillRect(-9, -8, 18, 4);
+        c.fillRect(-7, -8, 15, 3);
         c.fillStyle = '#cbd5e1';
-        c.fillRect(-5, -8, 10, 4);
+        c.fillRect(1, -8, 7, 3);
       }
       if (showFace) {
         c.fillStyle = '#d97706';
-        c.fillRect(-7, 2, 3, 1);
-        c.fillRect(4, 2, 3, 1);
+        c.fillRect(-2, 3, 3, 1);
+        c.fillRect(4, 3, 3, 1);
       }
     } else if (animeId === 'luffy') {
       if (showHair) {
         c.fillStyle = '#0f172a';
-        c.fillRect(-9, -8, 18, 4);
+        c.fillRect(-8, -8, 14, 5);
+        c.fillRect(-9, -5, 4, 6);
         c.fillStyle = '#fde047';
-        c.fillRect(-14, -9, 28, 3);
-        c.fillRect(-9, -15, 18, 6);
+        c.fillRect(-12, -9, 23, 3);
+        c.fillRect(-8, -15, 15, 6);
         c.fillStyle = '#dc2626';
-        c.fillRect(-9, -11, 18, 2);
+        c.fillRect(-8, -11, 15, 2);
       }
       if (showFace) {
         c.fillStyle = '#991b1b';
-        c.fillRect(3, 2, 3, 2);
+        c.fillRect(2, 3, 3, 2);
       }
     } else if (animeId === 'gojo') {
       if (showHair) {
         c.fillStyle = '#f8fafc';
-        c.fillRect(-9, -14, 18, 7);
-        c.fillRect(-11, -11, 3, 5);
-        c.fillRect(8, -11, 3, 5);
-        c.fillRect(-6, -17, 4, 4);
-        c.fillRect(1, -18, 4, 5);
-        c.fillRect(6, -16, 4, 4);
+        c.fillRect(-7, -13, 15, 6);
+        c.fillRect(-9, -9, 4, 8);
+        c.fillRect(-7, -16, 4, 4);
+        c.fillRect(-1, -17, 4, 5);
+        c.fillRect(5, -15, 4, 4);
       }
       if (showFace) {
         c.fillStyle = '#0f172a';
-        c.fillRect(-9, -7, 18, 6);
+        c.fillRect(-6, -4, 15, 5);
         c.fillStyle = '#38bdf8';
-        c.fillRect(2, -5, 3, 2);
+        c.fillRect(1, -3, 3, 2);
       }
     } else if (animeId === 'tanjiro') {
       if (showHair) {
         c.fillStyle = '#7f1d1d';
-        c.fillRect(-10, -12, 20, 6);
-        c.fillRect(-8, -15, 5, 4);
-        c.fillRect(2, -16, 5, 5);
-        c.fillRect(-11, -7, 3, 7);
-        c.fillRect(8, -7, 3, 7);
+        c.fillRect(-7, -11, 15, 5);
+        c.fillRect(-9, -8, 4, 10);
+        c.fillRect(-7, -14, 5, 4);
+        c.fillRect(1, -15, 5, 4);
+        c.fillRect(6, -10, 3, 3);
       }
       if (showFace) {
         c.fillStyle = '#ef4444';
-        c.fillRect(-6, -6, 3, 3);
+        c.fillRect(2, -7, 3, 3);
         c.fillStyle = '#f8fafc';
-        c.fillRect(-11, 2, 2, 4);
-        c.fillRect(9, 2, 2, 4);
+        c.fillRect(-4, 4, 2, 4);
         c.fillStyle = '#dc2626';
-        c.fillRect(-11, 3, 2, 2);
-        c.fillRect(9, 3, 2, 2);
+        c.fillRect(-4, 5, 2, 2);
       }
     } else if (animeId === 'deku') {
       if (showHair) {
         c.fillStyle = '#14532d';
-        c.fillRect(-10, -13, 20, 6);
-        c.fillRect(-12, -10, 4, 6);
-        c.fillRect(8, -10, 4, 6);
-        c.fillRect(-8, -16, 5, 4);
-        c.fillRect(-1, -17, 5, 4);
-        c.fillRect(5, -15, 4, 4);
+        c.fillRect(-7, -12, 15, 6);
+        c.fillRect(-10, -8, 5, 8);
+        c.fillRect(-8, -15, 5, 4);
+        c.fillRect(-1, -16, 5, 4);
+        c.fillRect(5, -14, 4, 4);
       }
       if (showFace) {
         c.fillStyle = '#15803d';
-        c.fillRect(-6, 2, 2, 2);
-        c.fillRect(4, 2, 2, 2);
+        c.fillRect(2, 3, 2, 2);
+        c.fillRect(5, 3, 2, 2);
       }
     } else if (animeId === 'saitama') {
       if (showFace) {
         c.fillStyle = '#ffffff';
-        c.fillRect(-5, -8, 3, 3);
-        c.fillRect(-2, -9, 2, 2);
+        c.fillRect(-4, -7, 3, 2);
       }
     } else if (animeId === 'nezuko') {
       if (showHair) {
         c.fillStyle = '#0f172a';
-        c.fillRect(-10, -12, 20, 5);
-        c.fillRect(-11, -7, 3, 13);
-        c.fillRect(8, -7, 3, 13);
+        c.fillRect(-7, -11, 15, 5);
+        c.fillRect(-10, -8, 5, 14);
         c.fillStyle = '#f97316';
-        c.fillRect(-11, 6, 3, 4);
-        c.fillRect(8, 6, 3, 4);
+        c.fillRect(-10, 6, 5, 4);
         c.fillStyle = '#f472b6';
-        c.fillRect(-8, -12, 3, 3);
+        c.fillRect(-6, -12, 3, 3);
       }
       if (showFace) {
         c.fillStyle = '#22c55e';
-        c.fillRect(-5, 2, 10, 4);
+        c.fillRect(0, 3, 8, 3);
         c.fillStyle = '#dc2626';
-        c.fillRect(-7, 3, 2, 2);
-        c.fillRect(5, 3, 2, 2);
+        c.fillRect(-1, 3, 2, 3);
       }
     } else if (animeId === 'vegeta') {
       if (showHair) {
         c.fillStyle = '#0f172a';
-        c.fillRect(-9, -12, 18, 6);
-        c.fillRect(-2, -8, 4, 3);
-        c.fillRect(-7, -18, 14, 6);
-        c.fillRect(-4, -22, 8, 5);
+        c.fillRect(-7, -12, 15, 5);
+        c.fillRect(-9, -9, 4, 8);
+        c.fillRect(-7, -17, 13, 5);
+        c.fillRect(-5, -20, 8, 4);
       }
       if (showFace) {
         c.fillStyle = '#22c55e';
-        c.fillRect(2, -4, 5, 3);
+        c.fillRect(2, -3, 5, 2);
       }
     } else if (animeId === 'zoro') {
       if (showHair) {
         c.fillStyle = '#16a34a';
-        c.fillRect(-9, -12, 18, 5);
-        c.fillRect(-7, -15, 4, 4);
-        c.fillRect(-1, -16, 4, 4);
-        c.fillRect(4, -14, 4, 4);
+        c.fillRect(-7, -11, 14, 5);
+        c.fillRect(-9, -8, 4, 7);
+        c.fillRect(-7, -14, 4, 4);
+        c.fillRect(-1, -15, 4, 4);
+        c.fillRect(4, -13, 4, 3);
       }
       if (showFace) {
         c.fillStyle = '#0f172a';
-        c.fillRect(2, -5, 2, 6);
+        c.fillRect(0, -4, 2, 5);
         c.fillStyle = '#facc15';
-        c.fillRect(-11, 2, 2, 3);
+        c.fillRect(-4, 4, 2, 3);
       }
     } else if (animeId === 'levi') {
       if (showHair) {
         c.fillStyle = '#0f172a';
-        c.fillRect(-10, -11, 20, 6);
-        c.fillRect(-9, -6, 6, 3);
-        c.fillRect(2, -6, 6, 3);
+        c.fillRect(-7, -11, 15, 5);
+        c.fillRect(-8, -7, 4, 5);
+        c.fillRect(2, -7, 5, 3);
         c.fillStyle = '#334155';
-        c.fillRect(-10, -3, 2, 5);
-        c.fillRect(8, -3, 2, 5);
+        c.fillRect(-8, -2, 3, 5);
       }
     } else if (animeId === 'ichigo') {
       if (showHair) {
         c.fillStyle = '#f97316';
-        c.fillRect(-10, -13, 20, 6);
-        c.fillRect(-8, -16, 4, 4);
-        c.fillRect(-1, -17, 5, 5);
-        c.fillRect(5, -15, 4, 4);
-        c.fillRect(-11, -8, 3, 5);
-        c.fillRect(8, -8, 3, 5);
+        c.fillRect(-7, -12, 15, 5);
+        c.fillRect(-9, -9, 4, 8);
+        c.fillRect(-8, -15, 4, 4);
+        c.fillRect(-1, -16, 5, 5);
+        c.fillRect(5, -14, 4, 4);
       }
     } else if (animeId === 'sukuna') {
       if (showHair) {
         c.fillStyle = '#fb7185';
-        c.fillRect(-10, -13, 20, 6);
-        c.fillRect(-7, -16, 4, 4);
-        c.fillRect(2, -16, 5, 4);
+        c.fillRect(-7, -12, 15, 5);
+        c.fillRect(-9, -8, 4, 7);
+        c.fillRect(-7, -15, 4, 4);
+        c.fillRect(1, -15, 5, 4);
       }
       if (showFace) {
         c.fillStyle = '#0f172a';
-        c.fillRect(-4, -6, 8, 2);
-        c.fillRect(-7, 2, 3, 2);
-        c.fillRect(4, 2, 3, 2);
+        c.fillRect(2, -6, 5, 2);
+        c.fillRect(-1, 3, 3, 2);
+        c.fillRect(4, 3, 3, 2);
       }
     } else if (animeId === 'kakashi') {
       if (showHair) {
         c.fillStyle = '#cbd5e1';
-        c.fillRect(-10, -14, 18, 7);
-        c.fillRect(-6, -18, 6, 5);
-        c.fillRect(3, -17, 6, 5);
+        c.fillRect(-8, -13, 15, 6);
+        c.fillRect(-10, -10, 4, 7);
+        c.fillRect(-7, -16, 6, 4);
+        c.fillRect(1, -16, 5, 4);
         c.fillStyle = '#1e3a8a';
-        c.fillRect(-9, -7, 18, 4);
+        c.fillRect(-6, -8, 13, 4);
         c.fillStyle = '#94a3b8';
-        c.fillRect(-4, -7, 8, 3);
+        c.fillRect(1, -8, 6, 3);
       }
       if (showFace) {
         c.fillStyle = '#0f172a';
-        c.fillRect(-9, 0, 18, 8);
-        c.fillRect(-8, -4, 7, 4);
+        c.fillRect(-3, 2, 11, 7);
+        c.fillRect(2, -3, 5, 3);
       }
     } else if (animeId === 'killua') {
       if (showHair) {
         c.fillStyle = '#f1f5f9';
-        c.fillRect(-10, -13, 20, 6);
-        c.fillRect(-12, -10, 4, 7);
-        c.fillRect(8, -10, 4, 7);
-        c.fillRect(-6, -16, 5, 4);
-        c.fillRect(2, -16, 5, 4);
+        c.fillRect(-7, -12, 15, 5);
+        c.fillRect(-10, -9, 5, 9);
+        c.fillRect(-7, -15, 5, 4);
+        c.fillRect(1, -15, 5, 4);
         c.fillStyle = '#38bdf8';
-        c.fillRect(-12, -13, 2, 2);
-        c.fillRect(10, -12, 2, 2);
+        c.fillRect(-11, -12, 2, 2);
+        c.fillRect(7, -12, 2, 2);
       }
     }
     c.restore();
@@ -8139,70 +8148,56 @@
       cx.scale(qMul, qMul);
       cx.imageSmoothingEnabled = detail >= 1;
       if (detail >= 2 && maxX > minX && maxY > minY) {
-        // Pure smooth vector head contour (zero staircase edges) + realistic skin shading & eyes
-        const hW = Math.max(10, (maxX - minX) + 1.2);
-        const hH = Math.max(10, (maxY - minY) + 1.0);
-        const hX = Math.max(1, minX - 0.1);
-        const hY = Math.max(1, minY);
+        // Profile-accurate smooth head silhouette matching pl_testa + realistic shading & side-profile eye
+        cx.drawImage(baseC, 0, 0, 21, 21);
         cx.save();
-        cx.beginPath();
-        cx.roundRect ? cx.roundRect(hX, hY, hW, hH, Math.min(hW, hH) * 0.36) : cx.rect(hX, hY, hW, hH);
-        cx.clip();
-        cx.fillStyle = `rgb(${toneRgb[0]},${toneRgb[1]},${toneRgb[2]})`;
-        cx.fillRect(0, 0, 21, 21);
-        // Subtle jawline chin shadow & cheekbone warmth
-        const hGrad = cx.createRadialGradient(hX + hW * 0.36, hY + hH * 0.32, 1.5, hX + hW * 0.5, hY + hH * 0.52, hW * 0.72);
-        hGrad.addColorStop(0, 'rgba(255,255,255,0.24)');
+        cx.globalCompositeOperation = 'source-atop';
+        const hGrad = cx.createRadialGradient(9.5, 8.5, 1.5, 11.5, 11, 10.5);
+        hGrad.addColorStop(0, 'rgba(255,255,255,0.22)');
         hGrad.addColorStop(0.65, 'rgba(0,0,0,0)');
-        hGrad.addColorStop(1, 'rgba(0,0,0,0.34)');
+        hGrad.addColorStop(1, 'rgba(0,0,0,0.32)');
         cx.fillStyle = hGrad;
         cx.fillRect(0, 0, 21, 21);
-        // Expressive smirk & nose shadow
+        // Repaint front cream highlight (x>14) cleanly with skin tone so only the real center eye (x:7..14) renders an iris
+        cx.fillStyle = `rgb(${toneRgb[0]},${toneRgb[1]},${toneRgb[2]})`;
+        cx.fillRect(14.5, 7, 6.5, 9);
+        cx.fillStyle = 'rgba(244, 114, 114, 0.16)';
+        cx.beginPath();
+        cx.ellipse(15.2, 14.2, 1.6, 0.85, 0, 0, Math.PI * 2);
+        cx.fill();
         cx.strokeStyle = 'rgba(69, 26, 3, 0.45)';
         cx.lineWidth = 0.6;
         cx.beginPath();
-        cx.moveTo(hX + hW * 0.52, hY + hH * 0.76);
-        cx.quadraticCurveTo(hX + hW * 0.66, hY + hH * 0.80, hX + hW * 0.76, hY + hH * 0.73);
+        cx.moveTo(14.5, 16.5);
+        cx.quadraticCurveTo(16.4, 17.0, 17.5, 16.1);
         cx.stroke();
-        // Vector clean white sclera ovals + iris + pupil + catchlight + brow
-        if (eyePts.length > 0) {
-          const leftGroup = eyePts.filter(p => p.x <= 13);
-          const rightGroup = eyePts.filter(p => p.x > 13);
-          const drawVecEye = (pts) => {
-            if (!pts.length) return;
-            const avgX = pts.reduce((s, p) => s + p.x + 0.5, 0) / pts.length;
-            const avgY = pts.reduce((s, p) => s + p.y + 0.5, 0) / pts.length;
-            cx.fillStyle = 'rgba(244, 114, 114, 0.16)';
-            cx.beginPath();
-            cx.ellipse(avgX, avgY + 2.8, 1.9, 0.9, 0, 0, Math.PI * 2);
-            cx.fill();
-            // Smooth white sclera oval
-            cx.fillStyle = '#f8fafc';
-            cx.beginPath();
-            cx.ellipse(avgX, avgY, 1.55, 1.85, 0, 0, Math.PI * 2);
-            cx.fill();
-            const irisCol = (isAnime && anObj.id === 'gojo') ? '#38bdf8' : (isAnime && (anObj.id === 'goku' || anObj.id === 'naruto') ? '#2563eb' : '#1e293b');
-            cx.fillStyle = irisCol;
-            cx.beginPath();
-            cx.arc(avgX + 0.25, avgY + 0.1, 1.0, 0, Math.PI * 2);
-            cx.fill();
-            cx.fillStyle = '#09090b';
-            cx.beginPath();
-            cx.arc(avgX + 0.3, avgY + 0.15, 0.48, 0, Math.PI * 2);
-            cx.fill();
-            cx.fillStyle = '#ffffff';
-            cx.beginPath();
-            cx.arc(avgX - 0.15, avgY - 0.35, 0.34, 0, Math.PI * 2);
-            cx.fill();
-            cx.strokeStyle = 'rgba(24, 24, 27, 0.72)';
-            cx.lineWidth = 0.6;
-            cx.beginPath();
-            cx.moveTo(avgX - 1.2, avgY - 2.0);
-            cx.lineTo(avgX + 1.3, avgY - 1.8);
-            cx.stroke();
-          };
-          drawVecEye(leftGroup);
-          drawVecEye(rightGroup);
+        const mainEyePts = eyePts.filter(p => p.x >= 7 && p.x <= 14);
+        if (mainEyePts.length > 0) {
+          const avgX = mainEyePts.reduce((s, p) => s + p.x + 0.5, 0) / mainEyePts.length;
+          const avgY = mainEyePts.reduce((s, p) => s + p.y + 0.5, 0) / mainEyePts.length;
+          cx.fillStyle = '#f8fafc';
+          cx.beginPath();
+          cx.ellipse(avgX, avgY, 1.65, 1.9, 0, 0, Math.PI * 2);
+          cx.fill();
+          const irisCol = (isAnime && anObj.id === 'gojo') ? '#38bdf8' : (isAnime && (anObj.id === 'goku' || anObj.id === 'naruto') ? '#2563eb' : '#1e293b');
+          cx.fillStyle = irisCol;
+          cx.beginPath();
+          cx.arc(avgX + 0.25, avgY + 0.1, 1.0, 0, Math.PI * 2);
+          cx.fill();
+          cx.fillStyle = '#09090b';
+          cx.beginPath();
+          cx.arc(avgX + 0.3, avgY + 0.15, 0.48, 0, Math.PI * 2);
+          cx.fill();
+          cx.fillStyle = '#ffffff';
+          cx.beginPath();
+          cx.arc(avgX - 0.15, avgY - 0.35, 0.34, 0, Math.PI * 2);
+          cx.fill();
+          cx.strokeStyle = 'rgba(24, 24, 27, 0.72)';
+          cx.lineWidth = 0.6;
+          cx.beginPath();
+          cx.moveTo(avgX - 1.3, avgY - 2.1);
+          cx.lineTo(avgX + 1.3, avgY - 1.9);
+          cx.stroke();
         }
         cx.restore();
       } else {
@@ -8216,29 +8211,25 @@
           hGrad.addColorStop(1, 'rgba(0,0,0,0.30)');
           cx.fillStyle = hGrad;
           cx.fillRect(0, 0, 21, 21);
-          if (eyePts.length > 0) {
-            const leftGroup = eyePts.filter(p => p.x <= 13);
-            const rightGroup = eyePts.filter(p => p.x > 13);
-            const drawRealEye = (pts) => {
-              if (!pts.length) return;
-              const avgX = pts.reduce((s, p) => s + p.x + 0.5, 0) / pts.length;
-              const avgY = pts.reduce((s, p) => s + p.y + 0.5, 0) / pts.length;
-              const irisCol = (isAnime && anObj.id === 'gojo') ? '#38bdf8' : (isAnime && (anObj.id === 'goku' || anObj.id === 'naruto') ? '#2563eb' : '#1e293b');
-              cx.fillStyle = irisCol;
-              cx.beginPath();
-              cx.arc(avgX + 0.25, avgY + 0.1, 0.75, 0, Math.PI * 2);
-              cx.fill();
-              cx.fillStyle = '#09090b';
-              cx.beginPath();
-              cx.arc(avgX + 0.3, avgY + 0.15, 0.45, 0, Math.PI * 2);
-              cx.fill();
-              cx.fillStyle = '#ffffff';
-              cx.beginPath();
-              cx.arc(avgX - 0.1, avgY - 0.35, 0.32, 0, Math.PI * 2);
-              cx.fill();
-            };
-            drawRealEye(leftGroup);
-            drawRealEye(rightGroup);
+          cx.fillStyle = `rgb(${toneRgb[0]},${toneRgb[1]},${toneRgb[2]})`;
+          cx.fillRect(14.5, 7, 6.5, 9);
+          const mainEyePts = eyePts.filter(p => p.x >= 7 && p.x <= 14);
+          if (mainEyePts.length > 0) {
+            const avgX = mainEyePts.reduce((s, p) => s + p.x + 0.5, 0) / mainEyePts.length;
+            const avgY = mainEyePts.reduce((s, p) => s + p.y + 0.5, 0) / mainEyePts.length;
+            const irisCol = (isAnime && anObj.id === 'gojo') ? '#38bdf8' : (isAnime && (anObj.id === 'goku' || anObj.id === 'naruto') ? '#2563eb' : '#1e293b');
+            cx.fillStyle = irisCol;
+            cx.beginPath();
+            cx.arc(avgX + 0.25, avgY + 0.1, 0.8, 0, Math.PI * 2);
+            cx.fill();
+            cx.fillStyle = '#09090b';
+            cx.beginPath();
+            cx.arc(avgX + 0.3, avgY + 0.15, 0.45, 0, Math.PI * 2);
+            cx.fill();
+            cx.fillStyle = '#ffffff';
+            cx.beginPath();
+            cx.arc(avgX - 0.1, avgY - 0.35, 0.32, 0, Math.PI * 2);
+            cx.fill();
           }
           cx.restore();
         }
@@ -8287,10 +8278,17 @@
           cx.shadowColor = 'rgba(250, 204, 21, 0.75)';
           cx.shadowBlur = 4;
         }
-        cx.font = '12px system-ui, sans-serif';
-        cx.textAlign = 'center';
-        cx.textBaseline = 'middle';
-        cx.fillText(av, 19.5, 6);
+        if (av === '🕶️') {
+          cx.font = '9px system-ui, sans-serif';
+          cx.textAlign = 'center';
+          cx.textBaseline = 'middle';
+          cx.fillText(av, 21.5, 24);
+        } else {
+          cx.font = '10px system-ui, sans-serif';
+          cx.textAlign = 'center';
+          cx.textBaseline = 'middle';
+          cx.fillText(av, 19.5, 5.5);
+        }
         cx.restore();
       }
       cx.restore();
@@ -8368,7 +8366,7 @@
         if (rep.kind === 'hair') {
           this.width = (oIW < 0 ? -1 : 1) * (Math.abs(oIW) * (39 / 21));
           this.height = oIH * (39 / 21);
-          this.Xb = 0.5;
+          this.Xb = 20 / 39;
           this.Yb = 33 / 39;
         }
         try {
@@ -8395,8 +8393,9 @@
         if (rep.kind === 'hair') {
           this.width = (oIW < 0 ? -1 : 1) * (Math.abs(oIW) * (39 / 21));
           this.height = oIH * (39 / 21);
-          this.Xb = 0.5;
+          this.Xb = 20 / 39;
           this.Yb = 33 / 39;
+          this.An = true;
           if (typeof this.ua === 'function') { this.ua(); expanded = true; }
         }
         try {
@@ -8405,6 +8404,7 @@
           this.Ek = oEk; hb.Mh = oMh;
           if (expanded) {
             this.width = oIW; this.height = oIH; this.Xb = oXb; this.Yb = oYb;
+            this.An = true;
             if (typeof this.ua === 'function') this.ua();
           }
         }
@@ -8493,7 +8493,7 @@
       octx.drawImage(headC, -11, -33, 21, 21);
     }
     if (hairC) {
-      octx.drawImage(hairC, -19.5, -45, 39, 39);
+      octx.drawImage(hairC, -20, -46, 39, 39);
     }
     octx.restore();
   }
@@ -9892,7 +9892,7 @@
 
       const cx = 106;
       const previewLookObj = edWho === 2 ? getP2Look() : getMyLook();
-      drawBakedLookPreview(cx, 44, 0.94, previewLookObj, edWho === 2 ? 1 : 0);
+      drawBakedLookPreview(cx, 51, 0.78, previewLookObj, edWho === 2 ? 1 : 0);
 
       const drawGameBtn = (txt, x, y, w, h, bg, border) => {
         octx.save();
