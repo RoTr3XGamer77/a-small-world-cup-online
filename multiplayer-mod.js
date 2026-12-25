@@ -196,6 +196,7 @@
     p2pConn: null,
     p2pConns: new Map(), // peerId -> DataConnection (multi-guest host)
     p2pPlayers: new Map(), // peerId -> { id, name, team, slot, look, isHost }
+    p2pSpectators: new Set(), // DataConnection (read-only P2P spectators)
     p2pExpireTimer: null,
     bleDevice: null,
     wsUrl: (location.protocol === 'https:' ? 'wss://' : 'ws://') + (location.host || 'localhost:8080') + '/ws',
@@ -519,14 +520,16 @@
           this.gc = this._origGc;
         }
         if (a > 0 && f > 0 && !this.tQ) {
-          // Keep devicePixelRatio >= minDpr consistently so Construct 2's pointer transform stays 1:1 with canvas pixels
-          const minDpr = Math.max(natDpr, 702 / Math.max(1, a), 402 / Math.max(1, f));
+          const ratio = (this.xb || 700) / (this.wb || 400);
+          const boxW = Math.min(a, f * ratio);
+          const boxH = boxW / ratio;
+          const geomMinDpr = Math.max(1, 702 / Math.max(1, boxW), 402 / Math.max(1, boxH));
           if (g.id === 'maximo') {
-            this.devicePixelRatio = Math.min(2.6, Math.max(minDpr, 1.85));
+            this.devicePixelRatio = Math.min(3.5, Math.max(natDpr >= 2 ? natDpr : 2.15, geomMinDpr * 2.15));
           } else if (g.id === 'intermedio') {
-            this.devicePixelRatio = Math.min(2.0, Math.max(minDpr, 1.35));
+            this.devicePixelRatio = Math.min(2.8, Math.max(1.45, geomMinDpr * 1.48));
           } else {
-            this.devicePixelRatio = Math.min(2.5, minDpr);
+            this.devicePixelRatio = geomMinDpr;
           }
         } else {
           this.devicePixelRatio = natDpr;
@@ -1658,7 +1661,7 @@
       rt.Oa = false;
       if (typeof rt._origMa !== 'boolean') rt._origMa = Boolean(rt.Ma);
       const inMatchNow = Boolean(rt.ja && rt.ja.name === 'partita');
-      rt.Ma = (g.mul >= 2 && inMatchNow) ? false : rt._origMa;
+      rt.Ma = (g.mul >= 1.5 && inMatchNow) ? false : rt._origMa;
       if (rt.D && !rt.D._swcHdHooked) {
         rt.D._swcHdHooked = true;
         const glw = rt.D;
@@ -1667,7 +1670,7 @@
         if (typeof origVc === 'function') {
           glw.Vc = function (a, c, e) {
             const gp = getGraphicsPreset();
-            if (gp.mul >= 2 && rt.ja && rt.ja.name === 'partita' && a === rt.O && c === rt.N && rt.width > rt.O && rt.height > rt.N) {
+            if (gp.mul >= 1.5 && rt.ja && rt.ja.name === 'partita' && a === rt.O && c === rt.N && rt.width > rt.O && rt.height > rt.N) {
               const t = origVc.call(this, rt.width, rt.height, true);
               if (t) {
                 t._swcActualW = rt.width;
@@ -1685,7 +1688,7 @@
           glw.zg = function (a, n, c) {
             const gp = getGraphicsPreset();
             const res = origZg.call(this, a, n, c);
-            if (gp.mul >= 2 && rt.ja && rt.ja.name === 'partita' && a === rt.O && n === rt.N && rt.width > rt.O && rt.height > rt.N && this.H) {
+            if (gp.mul >= 1.5 && rt.ja && rt.ja.name === 'partita' && a === rt.O && n === rt.N && rt.width > rt.O && rt.height > rt.N && this.H) {
               this.H.viewport(0, 0, rt.width, rt.height);
             }
             return res;
@@ -1707,9 +1710,9 @@
           const lay = rt.ja.V[i];
           if (!lay) continue;
           if (!lay._origWa) lay._origWa = Array.isArray(lay.wa) ? lay.wa.slice() : [];
-          if (lay.name === 'GRID') lay.visible = (g.mul === 1 || !inMatchNow);
-          // Only strip x4 pixelate shader inside active partita matches so menu spritefonts stay 100% crisp
-          if (g.mul >= 2 && inMatchNow) {
+          if (lay.name === 'GRID') lay.visible = (g.mul === 1);
+          // Strip x4 pixelate shader inside active partita matches for both MEDIA (1.5) & ALTA (2); keep titolo spritefonts 100% crisp
+          if (g.mul >= 1.5 && inMatchNow) {
             if (lay.wa && lay.wa.length) lay.wa = [];
             lay.be = false;
           } else if (lay._origWa.length && (!lay.wa || !lay.wa.length)) {
@@ -1721,7 +1724,7 @@
       if (rt.D && rt.D.H) {
         try {
           const gl = rt.D.H;
-          const flt = g.mul >= 2 ? gl.LINEAR : gl.NEAREST;
+          const flt = g.mul >= 1.5 ? gl.LINEAR : gl.NEAREST;
           const setGlFilter = (tx) => {
             if (!tx) return;
             gl.bindTexture(gl.TEXTURE_2D, tx);
@@ -1769,9 +1772,11 @@
     const baseW = (rt && rt.O) ? rt.O : 700;
     const baseH = (rt && rt.N) ? rt.N : 400;
     const g = getGraphicsPreset();
+    const nat = Math.min(3.0, Math.max(1, window.devicePixelRatio || 1));
+    const qMulOv = g.id === 'maximo' ? Math.max(2.2, nat) : (g.id === 'intermedio' ? 1.6 : 1);
     const mul = state.lobbyOpen
-      ? 2
-      : ((state.teamDrawAnim || (state.tournament && state.tournament.overlayOpen)) ? Math.max(1.5, g.mul || 1) : (g.mul || 1));
+      ? Math.max(2, nat * 0.85)
+      : ((state.teamDrawAnim || (state.tournament && state.tournament.overlayOpen)) ? Math.max(1.6, qMulOv) : qMulOv);
     const lw = Math.round(baseW * mul);
     const lh = Math.round(baseH * mul);
     if (overlay.width !== lw || overlay.height !== lh) {
@@ -2725,7 +2730,7 @@
                 finishInlineEdit();
                 const code = (state.joinCodeInput || '').trim().toUpperCase();
                 if (code.length < 4) setStatusMsg('ingresa codigo para ver', true);
-                else connectWs(() => sendWs({ type: 'spectate_room', code }));
+                else spectateRoomByCode(code);
               }
               return;
             }
@@ -2769,8 +2774,15 @@
           if (pt.y >= listStartY && pt.y <= listStartY + rowH * 4) {
             const idx = Math.floor((pt.y - listStartY) / rowH);
             const room = filteredRooms[idx];
-            const maxP = (room && room.maxPlayers) || 2;
-            if (room && room.players < maxP) {
+            if (!room) return;
+            const maxP = room.maxPlayers || 2;
+            const isFull = room.players >= maxP;
+            const isLive = Boolean(room.inMatch);
+            if (isLive || isFull) {
+              spectateRoomByCode(room.code);
+            } else if (pt.x >= 544 && pt.x <= 606) {
+              spectateRoomByCode(room.code);
+            } else {
               if (state.netKind === 'p2p') startP2PGuest(room.code);
               else connectWs(() => sendWs({ type: 'join_room', code: room.code, playerName: state.playerName, look: getMyLook() }));
             }
@@ -2871,8 +2883,8 @@
           const pairs = (cup.bracket || []).slice(0, 6);
           const idxM = Math.floor((pt.y - 112) / 38);
           const m = pairs[idxM];
-          if (m && m.status === 'playing' && m.roomCode && pt.x >= 264) {
-            sendWs({ type: 'spectate_room', code: m.roomCode, autoTid: cup.tid, autoMatchId: m.id });
+          if (m && m.status === 'playing' && m.roomCode && pt.x >= 24) {
+            spectateRoomByCode(m.roomCode, { autoTid: cup.tid, autoMatchId: m.id });
             return;
           }
         }
@@ -3468,10 +3480,10 @@
       e.stopImmediatePropagation();
       e.stopPropagation();
       e.preventDefault();
-      if (sPt.y >= 8 && sPt.y <= 32) {
-        if (state.activeAutoCup && sPt.x >= 184 && sPt.x <= 268) {
+      if (sPt.y >= 38 && sPt.y <= 68) {
+        if (state.activeAutoCup && sPt.x >= 156 && sPt.x <= 246) {
           cycleSpectateAutoMatch();
-        } else if (sPt.x >= 14 && sPt.x <= 178) {
+        } else if (sPt.x >= 12 && sPt.x <= 154) {
           leaveSpectateNow();
         }
       }
@@ -3797,6 +3809,11 @@
 
   function sendNet(obj) {
     const isStateSnap = obj && obj.type === 'state';
+    const isSpecForward = isStateSnap || (obj && (
+      obj.type === 'start_match' || obj.type === 'round_toast' || obj.type === 'goal_clear' ||
+      obj.type === 'tournament_state' || obj.type === 'match_over' || obj.type === 'return_to_lobby' ||
+      obj.type === 'spectator_count' || obj.type === 'look' || obj.type === 'room_players' || obj.type === 'sync_rules'
+    ));
     if (state.netKind === 'p2p') {
       if (state.role === 'host') {
         for (const conn of state.p2pConns.values()) {
@@ -3805,9 +3822,17 @@
             try { conn.send(obj); } catch (_) { }
           }
         }
-        if (state.p2pConn && state.p2pConn.open && !state.p2pConns.size) {
+        if (state.p2pConn && state.p2pConn.open && !state.p2pConns.size && !state.spectating) {
           if (!(isStateSnap && state.p2pConn.dataChannel && state.p2pConn.dataChannel.bufferedAmount > 40960)) {
             try { state.p2pConn.send(obj); } catch (_) { }
+          }
+        }
+        if (isSpecForward && state.p2pSpectators && state.p2pSpectators.size > 0) {
+          for (const spConn of state.p2pSpectators) {
+            if (spConn && spConn.open) {
+              if (isStateSnap && spConn.dataChannel && spConn.dataChannel.bufferedAmount > 40960) continue;
+              try { spConn.send(obj); } catch (_) { }
+            }
           }
         }
       } else if (state.p2pConn && state.p2pConn.open) {
@@ -3825,6 +3850,10 @@
     if (state.p2pExpireTimer) { clearTimeout(state.p2pExpireTimer); state.p2pExpireTimer = null; }
     for (const c of state.p2pConns.values()) { try { c.close(); } catch (_) { } }
     state.p2pConns.clear();
+    if (state.p2pSpectators) {
+      for (const sc of state.p2pSpectators) { try { sc.close(); } catch (_) { } }
+      state.p2pSpectators.clear();
+    }
     state.p2pPlayers.clear();
     if (state.p2pConn) { try { state.p2pConn.close(); } catch (_) { } state.p2pConn = null; }
     if (state.p2pPeer) { try { state.p2pPeer.destroy(); } catch (_) { } state.p2pPeer = null; }
@@ -3852,6 +3881,8 @@
         cfgLabel: formatPublicCfgLabel(cfg),
         players: Math.max(1, state.p2pPlayers.size || state.roomPlayers.length || 1),
         maxPlayers: (cfg.p1 || 1) + (cfg.p2 || 1),
+        inMatch: Boolean(state.rt && state.rt.ja && state.rt.ja.name === 'partita'),
+        spectatorCount: state.p2pSpectators ? state.p2pSpectators.size : 0,
         createdAt: now,
         lastSeen: now,
         expiresAt: now + 30 * 60 * 1000
@@ -3864,23 +3895,30 @@
     fetch(`${FIREBASE_RTDB_URL}/rooms/${code}.json`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ lastSeen: Date.now() })
+      body: JSON.stringify({
+        lastSeen: Date.now(),
+        inMatch: Boolean(state.rt && state.rt.ja && state.rt.ja.name === 'partita'),
+        spectatorCount: state.p2pSpectators ? state.p2pSpectators.size : 0
+      })
     }).catch(() => { });
   }
 
-  function updateFirebaseRoomMeta(code) {
+  function updateFirebaseRoomMeta(code, extra) {
     if (!FIREBASE_RTDB_URL || !code || !state.isPublicRoom) return;
     const cfg = getCurrentRulesCfg();
+    const body = Object.assign({
+      cfg,
+      cfgLabel: formatPublicCfgLabel(cfg),
+      players: Math.max(1, state.p2pPlayers.size || state.roomPlayers.length || 1),
+      maxPlayers: (cfg.p1 || 1) + (cfg.p2 || 1),
+      inMatch: Boolean(state.rt && state.rt.ja && state.rt.ja.name === 'partita'),
+      spectatorCount: state.p2pSpectators ? state.p2pSpectators.size : 0,
+      lastSeen: Date.now()
+    }, extra || {});
     fetch(`${FIREBASE_RTDB_URL}/rooms/${code}.json`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        cfg,
-        cfgLabel: formatPublicCfgLabel(cfg),
-        players: Math.max(1, state.p2pPlayers.size || state.roomPlayers.length || 1),
-        maxPlayers: (cfg.p1 || 1) + (cfg.p2 || 1),
-        lastSeen: Date.now()
-      })
+      body: JSON.stringify(body)
     }).catch(() => { });
   }
 
@@ -3930,8 +3968,10 @@
               hostName: r.hostName || 'Host',
               cfgLabel: r.cfgLabel || (cfg ? formatPublicCfgLabel(cfg) : '1v1 normal'),
               cfg,
+              inMatch: Boolean(r.inMatch),
               players: r.players || 1,
               maxPlayers,
+              spectatorCount: Number(r.spectatorCount) || 0,
               minsLeft: Math.max(1, Math.ceil(((r.expiresAt || (now + 1800000)) - now) / 60000))
             });
           }
@@ -4018,7 +4058,30 @@
     peer.on('connection', (conn) => {
       const pid = conn.peer || ('p_' + Math.random().toString(36).slice(2, 8));
       const maxP = state.p1Count + state.p2Count;
+      const isSpectatorMeta = Boolean(conn.metadata && conn.metadata.spectate);
+      const acceptP2PSpectator = () => {
+        if (!state.p2pSpectators) state.p2pSpectators = new Set();
+        state.p2pSpectators.add(conn);
+        state.spectatorCount = state.p2pSpectators.size;
+        try {
+          conn.send({
+            type: 'spectate_joined',
+            code,
+            hostName: state.playerName || 'Anfitrión',
+            cfg: getCurrentRulesCfg(),
+            players: state.roomPlayers,
+            inMatch: Boolean(state.rt && state.rt.ja && state.rt.ja.name === 'partita'),
+            spectatorCount: state.p2pSpectators.size
+          });
+        } catch (_) { }
+        sendWs({ type: 'spectator_count', count: state.p2pSpectators.size });
+        updateFirebaseRoomMeta(code);
+      };
       const onConnected = () => {
+        if (isSpectatorMeta) {
+          acceptP2PSpectator();
+          return;
+        }
         if (state.p2pPlayers.size >= maxP) {
           try { conn.send({ type: 'error', message: `Sala llena (${state.p2pPlayers.size}/${maxP}).` }); } catch (_) { }
           setTimeout(() => { try { conn.close(); } catch (_) { } }, 150);
@@ -4060,6 +4123,26 @@
       else conn.on('open', onConnected);
       conn.on('data', (data) => {
         if (!data || typeof data !== 'object') return;
+        if (state.p2pSpectators && state.p2pSpectators.has(conn)) {
+          if (data.type === 'leave_spectate') {
+            state.p2pSpectators.delete(conn);
+            state.spectatorCount = state.p2pSpectators.size;
+            sendWs({ type: 'spectator_count', count: state.spectatorCount });
+            updateFirebaseRoomMeta(code);
+            try { conn.close(); } catch (_) { }
+          }
+          return;
+        }
+        if (data.type === 'spectate_join') {
+          if (state.p2pConns.has(pid)) state.p2pConns.delete(pid);
+          if (state.p2pPlayers.has(pid)) {
+            state.p2pPlayers.delete(pid);
+            state.roomPlayers = Array.from(state.p2pPlayers.values());
+            rebuildHumanSlots(state.roomPlayers);
+          }
+          acceptP2PSpectator();
+          return;
+        }
         if (data.type === 'look' && state.p2pPlayers.has(pid)) {
           const p = state.p2pPlayers.get(pid);
           p.look = data.look;
@@ -4092,6 +4175,13 @@
         handleWsMessage(data);
       });
       const onDrop = () => {
+        if (state.p2pSpectators && state.p2pSpectators.has(conn)) {
+          state.p2pSpectators.delete(conn);
+          state.spectatorCount = state.p2pSpectators.size;
+          sendWs({ type: 'spectator_count', count: state.spectatorCount });
+          updateFirebaseRoomMeta(code);
+          return;
+        }
         const left = state.p2pPlayers.get(pid);
         state.p2pConns.delete(pid);
         state.p2pPlayers.delete(pid);
@@ -4137,6 +4227,50 @@
       conn.on('error', () => setStatusMsg('no se pudo conectar a ' + code, true));
     });
     peer.on('error', () => setStatusMsg('sala ' + code + ' no encontrada', true));
+  }
+
+  function startP2PSpectator(code) {
+    if (typeof window.Peer === 'undefined') {
+      return setStatusMsg('cargando recursos globales...', true);
+    }
+    cleanupP2P();
+    state.spectating = { code };
+    setStatusMsg('conectando espectador ' + code + '...');
+    const peer = new window.Peer(PEER_ICE_CFG);
+    state.p2pPeer = peer;
+    peer.on('open', () => {
+      const conn = peer.connect('swc-' + code, { reliable: false, metadata: { spectate: true } });
+      state.p2pConn = conn;
+      conn.on('open', () => {
+        state.myPeerId = peer.id;
+        try { conn.send({ type: 'spectate_join', code }); } catch (_) { }
+      });
+      conn.on('data', (data) => handleWsMessage(data));
+      conn.on('close', () => {
+        if (state.spectating) handleWsMessage({ type: 'spectate_ended', reason: 'La sala cerró.' });
+      });
+      conn.on('error', () => {
+        state.spectating = null;
+        setStatusMsg('no se pudo espectear ' + code, true);
+      });
+    });
+    peer.on('error', () => {
+      state.spectating = null;
+      setStatusMsg('sala ' + code + ' no encontrada', true);
+    });
+  }
+
+  function spectateRoomByCode(code, extra) {
+    const clean = String(code || '').trim().toUpperCase();
+    if (clean.length < 4) {
+      setStatusMsg('ingresa 4 letras para ver', true);
+      return;
+    }
+    if (state.netKind === 'p2p') {
+      startP2PSpectator(clean);
+    } else {
+      connectWs(() => sendWs(Object.assign({ type: 'spectate_room', code: clean }, extra || {})));
+    }
   }
 
   function connectWs(onOpen) {
@@ -5483,7 +5617,7 @@
     state.startingMatchUntil = performance.now() + 1500;
     state.snapBuffer.length = 0;
     if (state.netKind === 'p2p' && state.roomCode) {
-      deleteFirebaseRoom(state.roomCode);
+      updateFirebaseRoomMeta(state.roomCode, { inMatch: true });
     }
     rebuildHumanSlots(state.roomPlayers);
     const tObj = initTournamentState();
@@ -5520,7 +5654,12 @@
   function leaveSpectateNow() {
     if (!state.spectating) return;
     const hadCup = Boolean(state.activeAutoCup);
-    sendWs({ type: 'leave_spectate' });
+    if (state.netKind === 'p2p') {
+      try { if (state.p2pConn && state.p2pConn.open) state.p2pConn.send({ type: 'leave_spectate' }); } catch (_) { }
+      cleanupP2P();
+    } else {
+      sendWs({ type: 'leave_spectate' });
+    }
     state.spectating = null;
     state.spectatorCount = 0;
     state.roomCode = '';
@@ -6011,9 +6150,13 @@
           state._prevBallState = 0;
           state._goalLimitReached = false;
           state._timeEndReached = false;
-          sendMyLook();
+          if (!state.spectating) sendMyLook();
           closeLobby();
           goToLayout('partita');
+          if (state.spectating) {
+            showInGameToast(`👁 MODO ESPECTADOR · SOLO LECTURA`, 2400);
+            break;
+          }
           const t0N = (state.slotLooks['0_0'] && state.slotLooks['0_0'].name) || 'AZUL';
           const t1N = (state.slotLooks['1_0'] && state.slotLooks['1_0'].name) || (state.myTeam === 1 ? state.playerName : 'ROJO');
           if (state.tournament && state.tournament.active) {
@@ -6065,6 +6208,18 @@
 
       case 'return_to_lobby':
         if (state.mode === 'online' && state.roomCode) {
+          if (state.spectating) {
+            const hadCupRet = Boolean(state.activeAutoCup);
+            if (state.netKind === 'p2p') cleanupP2P();
+            state.spectating = null;
+            state.spectatorCount = 0;
+            state.roomCode = '';
+            resetMatchRuntimeCounters();
+            openLobby(hadCupRet ? 'torneo' : 'sala');
+            goToLayout('titolo');
+            setStatusMsg('el partido finalizó', false, 2200);
+            break;
+          }
           if (msg.cfg) applyCfgObject(msg.cfg);
           if (Array.isArray(msg.players)) {
             state.roomPlayers = msg.players;
@@ -7254,6 +7409,7 @@
                   resetMatchRuntimeCounters();
                   if (state.netKind === 'p2p') {
                     sendWs({ type: 'return_to_lobby', cfg: getCurrentRulesCfg(), players: state.roomPlayers });
+                    updateFirebaseRoomMeta(state.roomCode, { inMatch: false });
                   } else {
                     sendWs({ type: 'return_to_lobby' });
                   }
@@ -10034,13 +10190,27 @@
               const ry = 142 + i * 44;
               const maxP = r.maxPlayers || 2;
               const isFull = r.players >= maxP;
-              octx.fillStyle = 'rgba(10, 28, 22, 0.84)';
-              octx.fillRect(356, ry, 240, 38);
-              octx.strokeStyle = isFull ? 'rgba(248,113,113,0.55)' : 'rgba(56,189,248,0.65)';
-              octx.strokeRect(356, ry, 240, 38);
-              drawGamePixelText(`${r.code} · ${r.hostName} (${r.players}/${maxP})`, 364, ry + 5, 0.48, 'left', '#facc15');
-              drawGamePixelText(r.cfgLabel || '1v1 normal', 364, ry + 21, 0.43, 'left', '#cbd5e1');
-              drawGamePixelBtn(isFull ? 'llena' : 'entrar', 600, ry, 76, 38, isFull ? '#f87171' : '#22c55e', isFull ? null : 'rgba(20, 83, 45, 0.78)');
+              const isLive = Boolean(r.inMatch);
+              const spN = Number(r.spectatorCount) || 0;
+              const subTxt = `${isLive ? 'en vivo' : (r.cfgLabel || '1v1 normal')}${spN > 0 ? ' · v:' + spN : ''}`;
+              if (isLive || isFull) {
+                octx.fillStyle = isLive ? 'rgba(20, 83, 45, 0.72)' : 'rgba(10, 28, 22, 0.84)';
+                octx.fillRect(356, ry, 212, 38);
+                octx.strokeStyle = isLive ? '#22c55e' : 'rgba(248,113,113,0.55)';
+                octx.strokeRect(356, ry, 212, 38);
+                drawGamePixelText(`${r.code} · ${String(r.hostName).slice(0, 8)} (${r.players}/${maxP})`, 362, ry + 5, 0.44, 'left', '#facc15');
+                drawGamePixelText(subTxt, 362, ry + 21, 0.40, 'left', isLive ? '#86efac' : '#cbd5e1');
+                drawGamePixelBtn(isLive ? 'ver en vivo' : 'ver', 572, ry, 104, 38, '#38bdf8', 'rgba(12, 74, 110, 0.86)');
+              } else {
+                octx.fillStyle = 'rgba(10, 28, 22, 0.84)';
+                octx.fillRect(356, ry, 184, 38);
+                octx.strokeStyle = 'rgba(56,189,248,0.65)';
+                octx.strokeRect(356, ry, 184, 38);
+                drawGamePixelText(`${r.code} · ${String(r.hostName).slice(0, 7)} (${r.players}/${maxP})`, 362, ry + 5, 0.43, 'left', '#facc15');
+                drawGamePixelText(subTxt, 362, ry + 21, 0.39, 'left', '#cbd5e1');
+                drawGamePixelBtn('ver', 544, ry, 60, 38, '#a78bfa', 'rgba(76, 29, 149, 0.78)');
+                drawGamePixelBtn('entrar', 608, ry, 68, 38, '#22c55e', 'rgba(20, 83, 45, 0.78)');
+              }
             }
           }
           if (hasFilters) {
@@ -10221,7 +10391,7 @@
               if (m.status === 'done') {
                 drawGamePixelText(`${m.sa}-${m.sb}`, 322, my + 10, 0.44, 'right', '#86efac');
               } else if (isPlaying && m.roomCode) {
-                drawGamePixelBtn('ver', 266, my + 3, 60, 26, '#38bdf8', 'rgba(12, 74, 110, 0.85)');
+                drawGamePixelBtn('ver', 256, my + 3, 72, 26, '#38bdf8', 'rgba(12, 74, 110, 0.85)');
               }
             }
           }
@@ -10717,7 +10887,7 @@
       const myName = offTourTurnP2 ? (state.p2Name || 'J2') : (state.playerName || (state.mode === 'cpu' ? 'TÚ' : 'J1'));
       const resolveSlotLabel = (teamIdx, slotIdx, totalInTeam) => {
         if (state.mode === 'online') {
-          if (state.myTeam === teamIdx && state.mySlot === slotIdx) return myName;
+          if (!state.spectating && state.myTeam === teamIdx && state.mySlot === slotIdx) return myName;
           const sLook = state.slotLooks[`${teamIdx}_${slotIdx}`];
           if (sLook && sLook.name) return sLook.name;
           const rp = (state.roomPlayers || []).find((p) => p && p.team === teamIdx && p.slot === slotIdx);
@@ -10953,30 +11123,30 @@
         octx.restore();
       }
 
-      // Passive Read-Only Spectator Banner + Exit / Next Match Controls
+      // Passive Read-Only Spectator Banner + Exit / Next Match Controls (cleanly below top scoreboard)
       if (state.spectating) {
         octx.save();
-        octx.fillStyle = 'rgba(15, 23, 42, 0.86)';
+        octx.fillStyle = 'rgba(15, 23, 42, 0.88)';
         octx.strokeStyle = '#38bdf8';
         octx.lineWidth = 1.5;
         octx.beginPath();
-        octx.roundRect ? octx.roundRect(14, 8, 164, 24, 5) : octx.rect(14, 8, 164, 24);
+        octx.roundRect ? octx.roundRect(14, 42, 136, 22, 5) : octx.rect(14, 42, 136, 22);
         octx.fill();
         octx.stroke();
         octx.fillStyle = '#7dd3fc';
-        octx.font = '900 10px system-ui, sans-serif';
+        octx.font = '900 9.5px system-ui, sans-serif';
         octx.textAlign = 'center';
         octx.textBaseline = 'middle';
-        octx.fillText('SPECTATING · SALIR', 96, 20);
+        octx.fillText('SPECTATING · SALIR', 82, 53);
         if (state.activeAutoCup) {
-          octx.fillStyle = 'rgba(20, 83, 45, 0.86)';
+          octx.fillStyle = 'rgba(20, 83, 45, 0.88)';
           octx.strokeStyle = '#22c55e';
           octx.beginPath();
-          octx.roundRect ? octx.roundRect(184, 8, 84, 24, 5) : octx.rect(184, 8, 84, 24);
+          octx.roundRect ? octx.roundRect(156, 42, 84, 22, 5) : octx.rect(156, 42, 84, 22);
           octx.fill();
           octx.stroke();
           octx.fillStyle = '#ffffff';
-          octx.fillText('SIGUIENTE ▸', 226, 20);
+          octx.fillText('SIGUIENTE ▸', 198, 53);
         }
         octx.restore();
       }

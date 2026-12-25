@@ -243,14 +243,16 @@ function getPublicRoomsList() {
         r.players.delete(gid);
       }
     }
-    if (r.isPublic && !r.inMatch) {
+    if (r.isPublic) {
       list.push({
         code,
         hostName: r.hostName || 'Host',
         cfgLabel: formatCfgLabel(r.cfg),
         cfg: r.cfg,
+        inMatch: !!r.inMatch,
         players: r.players.size,
         maxPlayers: getMaxPlayers(r),
+        spectatorCount: r.spectators ? r.spectators.size : 0,
         minsLeft: Math.max(1, Math.ceil((r.expiresAt - now) / 60000))
       });
     }
@@ -777,6 +779,14 @@ function handleMessage(socket, rawText) {
         for (const g of room.guests.values()) {
           sendWs(g, { type: 'peer_left', role: 'host', name: room.hostName || 'Anfitrión', inMatch: false });
           g._roomCode = null; g._role = null; g._peerId = null; g._inMatch = false;
+        }
+        if (room.spectators) {
+          for (const sp of room.spectators) {
+            sendWs(sp, { type: 'spectate_ended', reason: 'El partido finalizó.' });
+            sp._spectatingCode = null;
+            sp._inMatch = false;
+          }
+          room.spectators.clear();
         }
         rooms.delete(code);
         broadcastRoomsList();
