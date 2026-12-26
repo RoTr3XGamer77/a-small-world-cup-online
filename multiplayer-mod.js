@@ -89,7 +89,9 @@
     { id: 'grp_4', label: 'torneo: grupos+4tos->final', short: 'grp+4tos', groups: 4, koSize: 8 },
     { id: 'ko_32', label: 'torneo: 16avos -> final', short: '16avos', groups: 0, koSize: 32 },
     { id: 'ko_16', label: 'torneo: 8vos -> final', short: '8vos', groups: 0, koSize: 16 },
-    { id: 'ko_8', label: 'torneo: 4tos -> final', short: '4tos', groups: 0, koSize: 8 }
+    { id: 'ko_8', label: 'torneo: 4tos -> final', short: '4tos', groups: 0, koSize: 8 },
+    { id: 'ko_4', label: 'torneo: 4 eq -> final', short: '4 eq', groups: 0, koSize: 4 },
+    { id: 'ko_6', label: 'torneo: 6 eq -> final', short: '6 eq', groups: 0, koSize: 6 }
   ];
   const TOURNAMENT_NATIONS = REGION_PRESETS[0].nations;
   const CAM_PRESETS = ['pelota', 'jugador', 'completa'];
@@ -135,7 +137,8 @@
     { id: 'ichigo', label: 'ICHIGO', t0s: [24, 24, 27], t0p: [15, 23, 42], tone: [255, 222, 192], badge: '#fb923c' },
     { id: 'sukuna', label: 'SUKUNA', t0s: [241, 245, 249], t0p: [15, 23, 42], tone: [255, 218, 198], badge: '#f43f5e' },
     { id: 'kakashi', label: 'KAKASHI', t0s: [20, 83, 45], t0p: [30, 41, 59], tone: [246, 220, 196], badge: '#94a3b8' },
-    { id: 'killua', label: 'KILLUA', t0s: [29, 78, 216], t0p: [88, 28, 135], tone: [255, 230, 218], badge: '#38bdf8' }
+    { id: 'killua', label: 'KILLUA', t0s: [29, 78, 216], t0p: [88, 28, 135], tone: [255, 230, 218], badge: '#38bdf8' },
+    { id: 'souleater', label: 'SOUL EATER', t0s: [24, 24, 30], t0p: [185, 28, 28], tone: [255, 228, 214], badge: '#dc2626' }
   ];
   const STORAGE_KEY = 'swc_mp_settings_v1';
 
@@ -163,6 +166,7 @@
     activeAutoCup: null, // Live Auto-Tournament state from server
     activeAutoMatchId: null,
     friendCupSize: 8, // 4 | 6 | 8 | 16 | 32
+    p2pCupSize: 0, // Active P2P room tournament capacity when >= 4
     friendCupPublic: true,
     publicRooms: [],
     lanUrl: '',
@@ -329,6 +333,8 @@
         tournamentIdx: state.tournamentIdx,
         regionIdx: state.regionIdx,
         customWsHost: state.customWsHost,
+        netKind: state.netKind,
+        friendCupSize: state.friendCupSize,
         roundsIdx: state.roundsIdx,
         teamControl: state.teamControl,
         camMode: state.camMode,
@@ -376,6 +382,8 @@
       if (typeof s.tournamentIdx === 'number' && TOURNAMENT_PRESETS[s.tournamentIdx]) state.tournamentIdx = s.tournamentIdx;
       if (typeof s.regionIdx === 'number' && REGION_PRESETS[s.regionIdx]) state.regionIdx = s.regionIdx;
       if (typeof s.customWsHost === 'string') state.customWsHost = s.customWsHost.trim().slice(0, 40);
+      if (s.netKind === 'p2p' || s.netKind === 'ws' || s.netKind === 'bt') state.netKind = s.netKind;
+      if ([4, 6, 8, 16, 32].includes(s.friendCupSize)) state.friendCupSize = s.friendCupSize;
       if (typeof s.roundsIdx === 'number' && ROUNDS_PRESETS[s.roundsIdx]) {
         state.roundsIdx = s.roundsIdx;
         state.roundsTarget = ROUNDS_PRESETS[s.roundsIdx];
@@ -1890,6 +1898,7 @@
       me: getMatchEndPreset().id,
       tn: getTournamentPreset().id,
       rg: getRegionPreset().id,
+      cs: state.p2pCupSize || 0,
       privMode: state.privMode || 'auto'
     };
   }
@@ -1945,14 +1954,24 @@
     state.humanSlots.clear();
     cleanupP2P();
     if (state.ws) { try { state.ws.close(); } catch (_) { } state.ws = null; }
+    saveSettings();
     if (state.netKind === 'bt') {
-      setStatusMsg('modo directo / hotspot listo');
+      setStatusMsg('modo bluetooth / hotspot listo');
     } else if (state.netKind === 'p2p') {
-      setStatusMsg('cargando recursos...');
+      setStatusMsg('modo global activo');
       connectWs();
     } else {
+      setStatusMsg('modo local / wifi activo');
       connectWs();
     }
+    refreshLobbyUI();
+  }
+
+  function applyFriendCupSizeToPreset(size) {
+    const map = { 4: 'ko_4', 6: 'ko_6', 8: 'ko_8', 16: 'ko_16', 32: 'ko_32' };
+    const id = map[size] || 'ko_8';
+    const idx = TOURNAMENT_PRESETS.findIndex((t) => t.id === id);
+    if (idx !== -1) state.tournamentIdx = idx;
   }
 
   async function triggerBluetoothScan() {
@@ -2600,12 +2619,12 @@
         state.animeGalleryOpen = false;
         return;
       }
-      const cols = 4, cellW = 158, cellH = 78, gapX = 6, gapY = 6, startX = 26, startY = 52;
+      const cols = 5, cellW = 126, cellH = 74, gapX = 5, gapY = 6, startX = 24, startY = 52;
       for (let idx = 0; idx < ANIME_PRESETS.length; idx++) {
         const c = idx % cols, r = Math.floor(idx / cols);
-        const cx0 = startX + c * (cellW + gapX);
-        const cy0 = startY + r * (cellH + gapY);
-        if (pt.x >= cx0 && pt.x <= cx0 + cellW && pt.y >= cy0 && pt.y <= cy0 + cellH) {
+        const x = startX + c * (cellW + gapX);
+        const y = startY + r * (cellH + gapY);
+        if (pt.x >= x && pt.x <= x + cellW && pt.y >= y && pt.y <= y + cellH) {
           state.animeIdx = idx;
           saveSettings();
           sendMyLook();
@@ -2632,13 +2651,13 @@
       finishInlineEdit();
     }
 
-    // Top Header Bar (y: 10..38)
-    if (pt.y >= 10 && pt.y <= 38) {
-      if (pt.x >= 344 && pt.x <= 544) {
+    // Top Header Bar (y: 6..42)
+    if (pt.y >= 6 && pt.y <= 42) {
+      if (pt.x >= 338 && pt.x <= 548) {
         cycleNetKind();
         return;
       }
-      if (pt.x >= 554 && pt.x <= 682) {
+      if (pt.x >= 554 && pt.x <= 684) {
         if (state.roomCode) leaveOrCloseCurrentRoom(true);
         closeLobby();
         return;
@@ -2699,6 +2718,7 @@
               }
               if (pt.x >= 138 && pt.x <= 330) {
                 state.creatingRoomConfig = false;
+                if (getTournamentPreset().id === 'off') state.p2pCupSize = 0;
                 if (state.netKind === 'p2p') startP2PHost();
                 else connectWs(() => sendWs({
                   type: 'create_room',
@@ -2851,9 +2871,10 @@
             return;
           }
           if (pt.y >= 218 && pt.y <= 264 && state.role === 'host') {
+            const isP2PCup = Boolean(state.netKind === 'p2p' && state.p2pCupSize >= 4 && getTournamentPreset().id !== 'off');
             const maxP = state.p1Count + state.p2Count;
             const totalHumans = Math.max(state.roomPlayers.length, state.peerConnected ? 2 : 1);
-            const canStart = totalHumans >= maxP || (state.allowBots && totalHumans >= 2);
+            const canStart = isP2PCup || totalHumans >= maxP || (state.allowBots && totalHumans >= 2);
             if (!canStart) {
               setStatusMsg(`espera jugadores (${totalHumans}/${maxP})`, true);
               return;
@@ -2966,6 +2987,8 @@
           else {
             const sizes = [4, 6, 8, 16, 32];
             state.friendCupSize = sizes[(sizes.indexOf(state.friendCupSize) + 1) % sizes.length];
+            applyFriendCupSizeToPreset(state.friendCupSize);
+            saveSettings();
           }
           return;
         }
@@ -2984,19 +3007,21 @@
           return;
         }
         if (pt.y >= 236 && pt.y <= 278) {
+          applyFriendCupSizeToPreset(state.friendCupSize);
+          enforceTournamentRoundsCap();
           saveSettings();
           if (state.netKind === 'p2p') {
-            if (state.tournamentIdx === 0) state.tournamentIdx = 2;
-            enforceTournamentRoundsCap();
+            state.p2pCupSize = state.friendCupSize;
             state.isPublicRoom = state.friendCupPublic;
             state.hubTab = 'sala';
             startP2PHost();
-            setStatusMsg('copa p2p publicada en vivo');
+            setStatusMsg(`copa ${state.friendCupSize} jug publicada`);
             return;
           }
           connectWs(() => sendWs({
             type: 'create_auto_tournament',
             size: state.friendCupSize,
+            p1: state.p1Count,
             rounds: state.roundsTarget === 2 ? 2 : 1,
             isPublic: state.friendCupPublic,
             rg: getRegionPreset().id,
@@ -3007,13 +3032,14 @@
           return;
         }
         if (pt.y >= 288 && pt.y <= 326) {
-          if (state.tournamentIdx === 0) state.tournamentIdx = 1;
+          applyFriendCupSizeToPreset(state.friendCupSize);
           enforceTournamentRoundsCap();
+          state.p2pCupSize = state.friendCupSize;
           saveSettings();
           sendSyncRules();
           if (state.roomCode) {
             state.hubTab = 'sala';
-            setStatusMsg('torneo configurado en sala ' + state.roomCode);
+            setStatusMsg(`torneo ${state.friendCupSize} jug en sala ${state.roomCode}`);
           } else {
             state.hubTab = 'sala';
             if (state.netKind === 'p2p') startP2PHost();
@@ -3157,7 +3183,7 @@
             state.animeGalleryOpen = false;
             return true;
           }
-          const cols = 4, cellW = 158, cellH = 78, gapX = 6, gapY = 6, startX = 26, startY = 52;
+          const cols = 5, cellW = 126, cellH = 74, gapX = 5, gapY = 6, startX = 24, startY = 52;
           for (let idx = 0; idx < ANIME_PRESETS.length; idx++) {
             const c = idx % cols, r = Math.floor(idx / cols);
             const cx0 = startX + c * (cellW + gapX);
@@ -3880,7 +3906,8 @@
         cfg,
         cfgLabel: formatPublicCfgLabel(cfg),
         players: Math.max(1, state.p2pPlayers.size || state.roomPlayers.length || 1),
-        maxPlayers: (cfg.p1 || 1) + (cfg.p2 || 1),
+        maxPlayers: (state.p2pCupSize >= 4 && cfg.tn && cfg.tn !== 'off') ? state.p2pCupSize : ((cfg.p1 || 1) + (cfg.p2 || 1)),
+        cupSize: state.p2pCupSize || 0,
         inMatch: Boolean(state.rt && state.rt.ja && state.rt.ja.name === 'partita'),
         spectatorCount: state.p2pSpectators ? state.p2pSpectators.size : 0,
         createdAt: now,
@@ -3910,7 +3937,8 @@
       cfg,
       cfgLabel: formatPublicCfgLabel(cfg),
       players: Math.max(1, state.p2pPlayers.size || state.roomPlayers.length || 1),
-      maxPlayers: (cfg.p1 || 1) + (cfg.p2 || 1),
+      maxPlayers: (state.p2pCupSize >= 4 && cfg.tn && cfg.tn !== 'off') ? state.p2pCupSize : ((cfg.p1 || 1) + (cfg.p2 || 1)),
+      cupSize: state.p2pCupSize || 0,
       inMatch: Boolean(state.rt && state.rt.ja && state.rt.ja.name === 'partita'),
       spectatorCount: state.p2pSpectators ? state.p2pSpectators.size : 0,
       lastSeen: Date.now()
@@ -4315,20 +4343,17 @@
       };
       ws.onerror = () => {
         if (state.netKind === 'bt') {
-          setStatusMsg('usa ip del hotspot o modo global', true);
+          setStatusMsg('usa boton bluetooth o ip hotspot', true);
           return;
         }
         if (location.hostname.endsWith('github.io') && !state.customWsHost) {
-          state.netKind = 'p2p';
-          refreshLobbyUI();
-          setStatusMsg('cargando recursos globales...');
+          setStatusMsg('modo wifi: escribe tu ip local (ej: 192.168.1.8:8080)', true);
         } else {
           setStatusMsg('sin conexion local en ' + (state.customWsHost || 'esta red'), true);
         }
       };
     } catch (err) {
-      state.netKind = 'p2p';
-      refreshLobbyUI();
+      setStatusMsg('revisa la ip local o cambia a modo global', true);
     }
   }
 
@@ -4372,6 +4397,7 @@
     r32: { name: 'DIECISEISAVOS DE FINAL', short: 'DIECISEISAVOS' },
     r16: { name: 'OCTAVOS DE FINAL', short: 'OCTAVOS DE FINAL' },
     qf: { name: 'CUARTOS DE FINAL', short: 'CUARTOS DE FINAL' },
+    playin: { name: 'PLAY-IN DE TORNEO', short: 'PLAY-IN' },
     sf: { name: 'SEMIFINAL', short: 'SEMIFINAL' },
     final: { name: 'GRAN FINAL', short: '🏆 GRAN FINAL' }
   };
@@ -4576,7 +4602,8 @@
         p2Seat = p2GroupPick * 4;
         teams[p2Seat] = p2Club;
       } else if (redClub) {
-        p2Seat = p1Seat + 1;
+        const oppGrpPick = p1GroupPick < Math.floor(tp.groups / 2) ? (tp.groups - 1) : 0;
+        p2Seat = oppGrpPick * 4;
         teams[p2Seat] = redClub;
       }
     } else {
@@ -4585,7 +4612,8 @@
         p2Seat = Math.floor(totalTeams / 2);
         teams[p2Seat] = p2Club;
       } else if (redClub) {
-        teams[1] = redClub;
+        p2Seat = Math.floor(totalTeams / 2);
+        teams[p2Seat] = redClub;
       }
     }
     let pi = 0;
@@ -4631,7 +4659,7 @@
       cupName: reg.cup,
       cupColor: reg.color,
       koSize: tp.koSize,
-      phase: tp.groups > 0 ? 'groups' : (tp.koSize === 32 ? 'r32' : (tp.koSize === 16 ? 'r16' : 'qf')),
+      phase: tp.groups > 0 ? 'groups' : (tp.koSize === 32 ? 'r32' : (tp.koSize === 16 ? 'r16' : (tp.koSize === 4 ? 'sf' : (tp.koSize === 6 ? 'playin' : 'qf')))),
       phaseTitle: '',
       shortTitle: '',
       matchday: 1,
@@ -5714,6 +5742,7 @@
     state.myTeam = 0;
     state.mySlot = 0;
     state.autoStartAt = 0;
+    state.p2pCupSize = 0;
     state.wasInPartita = false;
     state.snapBuffer.length = 0;
     state.role = 'host';
@@ -5811,6 +5840,7 @@
       const rgi = REGION_PRESETS.findIndex((r) => r.id === cfg.rg);
       if (rgi !== -1) state.regionIdx = rgi;
     }
+    if (typeof cfg.cs === 'number') state.p2pCupSize = cfg.cs;
     if (cfg.privMode === 'approval' || cfg.privMode === 'auto') {
       state.privMode = cfg.privMode;
     }
@@ -7935,6 +7965,25 @@
       c.fillRect(-w / 2, -h / 2 + 4, w, h - 8);
       c.fillStyle = '#7e22ce';
       c.fillRect(-w / 2, 3, w, 4);
+    } else if (animeId === 'souleater') {
+      // Shibusen black trench coat + red lapels + white shirt + green Soul tie + crescent scythe crest
+      c.fillStyle = '#18181b';
+      c.fillRect(-w / 2, -h / 2, w, h - 5);
+      c.fillStyle = '#f8fafc';
+      c.fillRect(-5, -h / 2, 10, 11);
+      c.fillStyle = '#22c55e';
+      c.fillRect(-1.5, -h / 2 + 1, 3, 10);
+      c.fillStyle = '#dc2626';
+      c.fillRect(-w / 2, -h / 2 + 1, 3.5, h - 8);
+      c.fillRect(w / 2 - 3.5, -h / 2 + 1, 3.5, h - 8);
+      c.fillStyle = '#facc15';
+      c.fillRect(-5, 3, 10, 2);
+      // Tiny golden Death Scythe / crescent mark on left chest
+      c.beginPath();
+      c.arc(5.5, -2.5, 2.2, 0.4, Math.PI * 1.5);
+      c.strokeStyle = '#fde047';
+      c.lineWidth = 1.2;
+      c.stroke();
     }
     c.restore();
   }
@@ -8386,6 +8435,39 @@
         c.moveTo(-13.5, -10.5); c.lineTo(-11.5, -12.5); c.lineTo(-12.5, -9);
         c.moveTo(8, -11.5); c.lineTo(10, -13.5); c.lineTo(9, -10);
         c.stroke();
+      }
+    } else if (animeId === 'souleater') {
+      if (showHair) {
+        // Maka Albarn / Soul Eater ash-blonde twin pigtails with red hair-ties & crescent clip
+        c.fillStyle = '#ca8a04';
+        c.beginPath();
+        c.moveTo(-8.5, -4);
+        c.quadraticCurveTo(-9, -10.5, 0, -11.2);
+        c.quadraticCurveTo(8.5, -10.5, 8.8, -5);
+        c.lineTo(5.8, -4.2);
+        c.quadraticCurveTo(1, -7.2, -3.5, -4.5);
+        c.closePath();
+        c.fill();
+        // Flowing left & back ash-blonde pigtails
+        c.fillStyle = '#fde047';
+        c.beginPath();
+        c.moveTo(-7.5, -4.5);
+        c.quadraticCurveTo(-15.5, -3, -14.5, 11);
+        c.quadraticCurveTo(-11.5, 13, -9.5, 9.5);
+        c.quadraticCurveTo(-9, -0.5, -6, -3);
+        c.closePath();
+        c.fill();
+        c.beginPath();
+        c.moveTo(-5.5, -8.5);
+        c.quadraticCurveTo(-14.5, -12.5, -16, -2);
+        c.quadraticCurveTo(-12.5, 1, -10, -3.5);
+        c.closePath();
+        c.fill();
+        // Crimson hair tie + silver crescent pin
+        c.fillStyle = '#dc2626';
+        c.fillRect(-10.5, -6.5, 3.2, 3.2);
+        c.fillStyle = '#f8fafc';
+        c.fillRect(3.2, -7.5, 3.2, 1.5);
       }
     }
     c.restore();
@@ -8839,7 +8921,7 @@
           const rawX = pts.reduce((s, p) => s + p.x + 0.5, 0) / pts.length;
           const avgX = Math.min(maxCx, rawX);
           const avgY = pts.reduce((s, p) => s + p.y + 0.5, 0) / pts.length;
-          const irisCol = (isAnime && anObj.id === 'gojo') ? '#38bdf8' : (isAnime && (anObj.id === 'goku' || anObj.id === 'naruto') ? '#2563eb' : '#1e293b');
+          const irisCol = (isAnime && anObj.id === 'gojo') ? '#38bdf8' : (isAnime && anObj.id === 'souleater' ? '#22c55e' : (isAnime && (anObj.id === 'goku' || anObj.id === 'naruto') ? '#2563eb' : '#1e293b'));
           cx.fillStyle = irisCol;
           cx.beginPath();
           cx.arc(avgX + 0.2, avgY + 0.1, detail >= 2 ? 0.92 : 0.78, 0, Math.PI * 2);
@@ -9071,7 +9153,8 @@
       vegeta: ['#1d4ed8', '#facc15'],
       deku: ['#0d9488', '#4ade80'],
       sukuna: ['#0f172a', '#fb7185'],
-      killua: ['#f1f5f9', '#38bdf8']
+      killua: ['#f1f5f9', '#38bdf8'],
+      souleater: ['#18181b', '#dc2626']
     };
     const cols = (!hasCustomFlow && tailColMap[animeId])
       ? tailColMap[animeId]
@@ -9083,7 +9166,7 @@
     const scY = Math.abs(b.height || 33) / 33;
     const cxOff = (0.5 - (typeof b.Xb === 'number' ? b.Xb : 0.5)) * 27;
     const cyOff = (0.5 - (typeof b.Yb === 'number' ? b.Yb : 0.5)) * 33;
-    const isCape = animeId === 'saitama' || animeId === 'levi' || animeId === 'tanjiro' || animeId === 'gojo' || animeId === 'ichigo';
+    const isCape = animeId === 'saitama' || animeId === 'levi' || animeId === 'tanjiro' || animeId === 'gojo' || animeId === 'ichigo' || animeId === 'souleater';
 
     octx.save();
     octx.translate(b.x, b.y);
@@ -9180,7 +9263,7 @@
     octx.strokeRect(576, 18, 100, 26);
     drawGamePixelText('cerrar', 626, 24, 0.50, 'center', '#ffffff');
 
-    const cols = 4, cellW = 158, cellH = 78, gapX = 6, gapY = 6, startX = 26, startY = 52;
+    const cols = 5, cellW = 126, cellH = 74, gapX = 5, gapY = 6, startX = 24, startY = 52;
     for (let idx = 0; idx < ANIME_PRESETS.length; idx++) {
       const an = ANIME_PRESETS[idx];
       const c = idx % cols, r = Math.floor(idx / cols);
@@ -9194,7 +9277,7 @@
       octx.strokeRect(x, y, cellW, cellH);
 
       // Live character sprite preview inside card using exact 1:1 baked look pipeline
-      const px = x + 36;
+      const px = x + 28;
       const bob = selected ? Math.sin(now / 200) * 1.8 : 0;
       const cardLook = {
         an: idx,
@@ -9206,10 +9289,10 @@
         t0s: an.t0s || [40, 100, 170],
         t0p: an.t0p || [255, 255, 255]
       };
-      drawBakedLookPreview(px, y + 48 + bob, 0.84, cardLook, 0);
+      drawBakedLookPreview(px, y + 46 + bob, 0.72, cardLook, 0);
 
-      drawGamePixelText(an.label, x + 70, y + 26, 0.48, 'left', selected ? '#fde047' : '#ffffff');
-      drawGamePixelText(selected ? 'activo' : 'seleccionar', x + 70, y + 46, 0.36, 'left', selected ? '#86efac' : '#94a3b8');
+      drawGamePixelText(an.label, x + 52, y + 23, 0.39, 'left', selected ? '#fde047' : '#ffffff');
+      drawGamePixelText(selected ? 'activo' : 'elegir', x + 52, y + 42, 0.32, 'left', selected ? '#86efac' : '#94a3b8');
     }
     octx.restore();
   }
@@ -10272,9 +10355,10 @@
           }
 
           // Right panel: Waiting banner, Summary, Copy Link, Play, Delete/Exit
+          const isP2PCupWait = Boolean(state.netKind === 'p2p' && state.p2pCupSize >= 4 && getTournamentPreset().id !== 'off');
           const maxP = state.p1Count + state.p2Count;
           const totalHumans = Math.max(state.roomPlayers.length, state.peerConnected ? 2 : 1);
-          const canStartEarly = state.allowBots && totalHumans >= 2 && totalHumans < maxP;
+          const canStartEarly = isP2PCupWait || (state.allowBots && totalHumans >= 2 && totalHumans < maxP);
           const allReady = totalHumans >= maxP;
           octx.fillStyle = (allReady || canStartEarly) ? 'rgba(20, 83, 45, 0.72)' : 'rgba(66, 32, 6, 0.72)';
           octx.fillRect(364, 92, 306, 32);
@@ -10536,7 +10620,7 @@
           nameEditing ? '#facc15' : '#38bdf8',
           nameEditing ? 'rgba(113, 63, 18, 0.78)' : null
         );
-        drawGamePixelBtn('ver skins anime (16)', 36, 332, 210, 22, '#facc15', 'rgba(113, 63, 18, 0.78)');
+        drawGamePixelBtn(`ver skins anime (${ANIME_PRESETS.length})`, 36, 332, 210, 22, '#facc15', 'rgba(113, 63, 18, 0.78)');
 
         drawGamePixelText('personalizar jugador', 278, 92, 0.52, 'left', '#e879f9');
         drawGamePixelBtn(`skin: ${skin.label}`, 278, 116, 190, 36, '#38bdf8', null, null, skin.t0s || [40, 100, 170]);
@@ -10680,7 +10764,7 @@
       drawGameBtn(`ESCALA: ${state.propScale ? 'PROP.' : 'ANCHO'}`, 18, 348, 176, 26, state.propScale ? 'rgba(113, 63, 18, 0.9)' : null);
 
       // Right-column Settings: Visual Anime Gallery + J1/J2 Skin Profile Switch + J2 Name (removed redundant Torneo/Copa buttons)
-      drawGameBtn('VER SKINS ANIME (16)', 514, 44, 170, 34, 'rgba(88, 28, 135, 0.9)', '#e879f9');
+      drawGameBtn(`VER SKINS ANIME (${ANIME_PRESETS.length})`, 514, 44, 170, 34, 'rgba(88, 28, 135, 0.9)', '#e879f9');
       drawGameBtn(
         edWho === 2 ? 'SKIN: EDITANDO J2' : 'SKIN: EDITANDO J1',
         514, 88, 170, 34,

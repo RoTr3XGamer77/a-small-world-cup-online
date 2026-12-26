@@ -1490,6 +1490,23 @@ function buildAutoRoundMatches(cup, contenders, phase, title) {
   checkAutoTournamentPhaseComplete(cup);
 }
 
+function getLateClashBracketOrder(size) {
+  if (size === 6) return [0, 1, 4, 2, 5, 3]; // Top 2 humans take opposite Semifinal byes; 3rd/4th play CPUs in opposite Play-ins
+  if (size <= 2) return [0, 1];
+  const pow2 = Math.pow(2, Math.ceil(Math.log2(size)));
+  // Standard BFS binary-tree leaf spread: half0 vs half1 -> quadrants -> eighths -> etc.
+  let order = [0, pow2 >> 1];
+  let step = pow2 >> 2;
+  while (step >= 1) {
+    const next = [];
+    for (let i = 0; i < order.length; i++) next.push(order[i]);
+    for (let i = 0; i < order.length; i++) next.push(order[i] + step);
+    order = next;
+    step >>= 1;
+  }
+  return order.filter((idx) => idx < size);
+}
+
 function launchAutoTournamentFromVoting(cup) {
   // Tally 6s votes for matchEnd rule
   if (cup.votes.size > 0) {
@@ -1507,22 +1524,35 @@ function launchAutoTournamentFromVoting(cup) {
     p.alive = true;
     return { pid: p.pid, name: p.name, club: p.club || 'ARGENTINA', isHuman: true };
   });
+  // Shuffle human order fairly so seeds aren't static, while keeping them maximally apart across bracket halves!
+  for (let i = humans.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    const t = humans[i]; humans[i] = humans[j]; humans[j] = t;
+  }
+
   const dyn = computeDynamicPhaseLabel(humans.length, cup.targetSize);
   const usedNations = new Set(humans.map((h) => h.club));
   const cpuNations = AUTO_CUP_NATIONS.filter((n) => !usedNations.has(n));
+  const cpus = [];
   let cpuIdx = 0;
-  const slots = humans.slice();
-  while (slots.length < dyn.size) {
+  while (humans.length + cpus.length < dyn.size) {
     const nation = cpuNations[cpuIdx % cpuNations.length] || `CPU-${cpuIdx + 1}`;
     cpuIdx++;
-    slots.push({ pid: null, name: nation, club: nation, isHuman: false });
+    cpus.push({ pid: null, name: nation, club: nation, isHuman: false });
   }
-  // Shuffle deterministically-fair so humans are spread out cleanly
-  for (let i = slots.length - 1; i > 0; i--) {
+  for (let i = cpus.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));
-    const tmp = slots[i];
-    slots[i] = slots[j];
-    slots[j] = tmp;
+    const t = cpus[i]; cpus[i] = cpus[j]; cpus[j] = t;
+  }
+
+  const slots = new Array(dyn.size).fill(null);
+  const spread = getLateClashBracketOrder(dyn.size);
+  for (let i = 0; i < humans.length && i < spread.length; i++) {
+    slots[spread[i]] = humans[i];
+  }
+  let ci = 0;
+  for (let i = 0; i < dyn.size; i++) {
+    if (!slots[i]) slots[i] = cpus[ci++];
   }
   cup.eliminated = [];
   cup.champion = '';
@@ -1596,7 +1626,12 @@ setInterval(() => {
       launchAutoTournamentFromVoting(cup);
       broadcastAutoTournamentsList();
     } else if (cup.status === 'between' && now >= cup.betweenEndsAt) {
-      const nextContenders = [...(cup.byes || []), ...cup.bracket.map((m) => m.winner).filter(Boolean)];
+      const byeList = cup.byes || [];
+      const bWinners = cup.bracket.map((m) => m.winner).filter(Boolean);
+      // For 6-team playin -> Semis: keep the 2 top seeds on opposite semifinal halves so humans only clash in the Final!
+      const nextContenders = (byeList.length === 2 && bWinners.length === 2)
+        ? [byeList[0], bWinners[1], byeList[1], bWinners[0]]
+        : [...byeList, ...bWinners];
       let nextPhase = 'final';
       let nextTitle = 'GRAN FINAL';
       if (nextContenders.length > 8) { nextPhase = 'r16'; nextTitle = 'OCTAVOS DE FINAL'; }
