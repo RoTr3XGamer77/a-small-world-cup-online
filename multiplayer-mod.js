@@ -203,6 +203,15 @@
     p2pConns: new Map(), // peerId -> DataConnection (multi-guest host)
     p2pPlayers: new Map(), // peerId -> { id, name, team, slot, look, isHost }
     p2pSpectators: new Set(), // DataConnection (read-only P2P spectators)
+    p2pSubPeer: null,
+    p2pSubConn: null,
+    p2pSubConns: new Map(),
+    p2pSubSpecs: new Set(),
+    p2pSubMatchRole: null, // 'host' | 'guest' for distributed non-Coordinator P2P Cup matches
+    hostEpoch: 0,
+    _lastCupNoticeAt: 0,
+    _cachedVars: {},
+    _cachedCfg: null,
     p2pExpireTimer: null,
     bleDevice: null,
     wsUrl: (location.protocol === 'https:' ? 'wss://' : 'ws://') + (location.host || 'localhost:8080') + '/ws',
@@ -3925,8 +3934,12 @@
 
   function reconcileLocalRosterForCfg() {
     if (state.netKind !== 'p2p' || state.role !== 'host') return;
+    const midMatch = Boolean(state.rt && state.rt.ja && state.rt.ja.name === 'partita');
     for (const [pid, p] of state.p2pPlayers.entries()) {
-      if (p.isHost) { p.team = 0; p.slot = 0; continue; }
+      if (p.isHost) {
+        if (!midMatch) { p.team = 0; p.slot = 0; }
+        continue;
+      }
       const maxT = p.team === 0 ? state.p1Count : state.p2Count;
       if (p.slot >= maxT) {
         p.slot = -1;
@@ -3959,6 +3972,29 @@
       obj.type === 'spectator_count' || obj.type === 'look' || obj.type === 'room_players' || obj.type === 'sync_rules'
     ));
     if (state.netKind === 'p2p') {
+      if (state.p2pSubMatchRole === 'host') {
+        for (const conn of state.p2pSubConns.values()) {
+          if (conn && conn.open) {
+            if (isStateSnap && conn.dataChannel && conn.dataChannel.bufferedAmount > 40960) continue;
+            try { conn.send(obj); } catch (_) { }
+          }
+        }
+        if (isSpecForward && state.p2pSubSpecs && state.p2pSubSpecs.size > 0) {
+          for (const spConn of state.p2pSubSpecs) {
+            if (spConn && spConn.open) {
+              if (isStateSnap && spConn.dataChannel && spConn.dataChannel.bufferedAmount > 40960) continue;
+              try { spConn.send(obj); } catch (_) { }
+            }
+          }
+        }
+        return;
+      }
+      if (state.p2pSubMatchRole === 'guest' && obj && (isStateSnap || obj.type === 'impulse' || obj.type === 'look' || obj.type === 'leave_room')) {
+        if (state.p2pSubConn && state.p2pSubConn.open) {
+          try { state.p2pSubConn.send(obj); } catch (_) { }
+        }
+        return;
+      }
       if (state.role === 'host') {
         const cupScopedSnap = isStateSnap && Boolean(state.activeAutoCup && state.activeAutoCup.isP2PCup);
         for (const [pid, conn] of state.p2pConns.entries()) {
@@ -3992,7 +4028,24 @@
     }
   }
 
+  function getPeerIdForRoom(code, epoch) {
+    return (Number(epoch) || 0) > 0 ? (`swc-${code}-${Number(epoch)}`) : (`swc-${code}`);
+  }
+
+  function cleanupP2PSubMatch() {
+    state.p2pSubMatchRole = null;
+    for (const c of state.p2pSubConns.values()) { try { c.close(); } catch (_) { } }
+    state.p2pSubConns.clear();
+    if (state.p2pSubSpecs) {
+      for (const sc of state.p2pSubSpecs) { try { sc.close(); } catch (_) { } }
+      state.p2pSubSpecs.clear();
+    }
+    if (state.p2pSubConn) { try { state.p2pSubConn.close(); } catch (_) { } state.p2pSubConn = null; }
+    if (state.p2pSubPeer) { try { state.p2pSubPeer.destroy(); } catch (_) { } state.p2pSubPeer = null; }
+  }
+
   function cleanupP2P() {
+    cleanupP2PSubMatch();
     if (state.p2pExpireTimer) { clearTimeout(state.p2pExpireTimer); state.p2pExpireTimer = null; }
     for (const c of state.p2pConns.values()) { try { c.close(); } catch (_) { } }
     state.p2pConns.clear();
@@ -4022,6 +4075,8 @@
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         code,
+        epoch: state.hostEpoch || 0,
+        activePeerId: getPeerIdForRoom(code, state.hostEpoch || 0),
         hostName: String(state.playerName || 'Host').slice(0, 12),
         cfg,
         cfgLabel: formatPublicCfgLabel(cfg),
@@ -4044,6 +4099,8 @@
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         lastSeen: Date.now(),
+        epoch: state.hostEpoch || 0,
+        activePeerId: getPeerIdForRoom(code, state.hostEpoch || 0),
         inMatch: Boolean(state.rt && state.rt.ja && state.rt.ja.name === 'partita'),
         spectatorCount: state.p2pSpectators ? state.p2pSpectators.size : 0
       })
@@ -4055,6 +4112,8 @@
     const cfg = getCurrentRulesCfg();
     const body = Object.assign({
       cfg,
+      epoch: state.hostEpoch || 0,
+      activePeerId: getPeerIdForRoom(code, state.hostEpoch || 0),
       cfgLabel: formatPublicCfgLabel(cfg),
       players: Math.max(1, state.p2pPlayers.size || state.roomPlayers.length || 1),
       maxPlayers: (state.p2pCupSize >= 4 && cfg.tn && cfg.tn !== 'off') ? state.p2pCupSize : ((cfg.p1 || 1) + (cfg.p2 || 1)),
@@ -4107,6 +4166,8 @@
             const maxPlayers = r.cupSize || r.maxPlayers || (cfg ? (cfg.p1 + cfg.p2) : 2);
             list.push({
               code: r.code,
+              epoch: Number(r.epoch) || 0,
+              activePeerId: r.activePeerId || '',
               hostName: r.hostName || 'Host',
               cfgLabel: r.cfgLabel || (cfg ? formatPublicCfgLabel(cfg) : '1v1 normal'),
               cfg,
@@ -4144,13 +4205,17 @@
 
   window.addEventListener('beforeunload', () => {
     if (state.netKind === 'p2p' && state.role === 'host' && state.roomCode) {
-      deleteFirebaseRoom(state.roomCode);
+      const remCup = state.activeAutoCup && state.activeAutoCup.isP2PCup && state.activeAutoCup.players.filter((p) => p.pid !== 'host').length > 0;
+      const remRoom = state.roomPlayers.filter((p) => p.id !== state.myPeerId).length > 0;
+      if (!remCup && !remRoom) deleteFirebaseRoom(state.roomCode);
     }
   });
 
   window.addEventListener('pagehide', () => {
     if (state.netKind === 'p2p' && state.role === 'host' && state.roomCode) {
-      deleteFirebaseRoom(state.roomCode);
+      const remCup = state.activeAutoCup && state.activeAutoCup.isP2PCup && state.activeAutoCup.players.filter((p) => p.pid !== 'host').length > 0;
+      const remRoom = state.roomPlayers.filter((p) => p.id !== state.myPeerId).length > 0;
+      if (!remCup && !remRoom) deleteFirebaseRoom(state.roomCode);
     }
   });
 
@@ -4161,37 +4226,93 @@
     }
   }, 4000);
 
-  function startP2PHost() {
+  function startP2PHost(migrateOpts) {
     if (typeof window.Peer === 'undefined') {
       return setStatusMsg('cargando recursos globales...', true);
     }
+    const isMig = Boolean(migrateOpts && migrateOpts.code);
+    const keepInMatch = Boolean(isMig && migrateOpts.inMatch);
+    const code = isMig ? migrateOpts.code : genP2PCode();
+    const nextEpoch = isMig ? (Number(migrateOpts.epoch) || 1) : 0;
+    const savedTeam = state.myTeam;
+    const savedSlot = state.mySlot;
+    const savedPlayers = (isMig && Array.isArray(migrateOpts.players)) ? migrateOpts.players.slice() : null;
     cleanupP2P();
-    const code = genP2PCode();
-    setStatusMsg('creando sala...');
-    const peer = new window.Peer('swc-' + code, PEER_ICE_CFG);
+    state.hostEpoch = nextEpoch;
+    state.role = 'host';
+    state.mode = 'online';
+    state.roomCode = code;
+    if (!isMig) setStatusMsg('creando sala...');
+    const peer = new window.Peer(getPeerIdForRoom(code, nextEpoch), PEER_ICE_CFG);
     state.p2pPeer = peer;
     peer.on('open', () => {
       state.mode = 'online';
       state.role = 'host';
-      state.myPeerId = 'host';
-      state.myTeam = 0;
-      state.mySlot = 0;
+      state.myPeerId = peer.id || 'host';
       state.roomCode = code;
-      state.peerConnected = false;
       state.lastSentVarsJson = '';
       state.lastSentCfgJson = '';
-      state.p2pPlayers.set('host', {
-        id: 'host',
-        name: state.playerName || 'Host',
-        team: 0,
-        slot: 0,
-        look: getMyLook(),
-        isHost: true
-      });
+      state.p2pPlayers.clear();
+      if (keepInMatch && savedPlayers) {
+        state.myTeam = savedTeam;
+        state.mySlot = savedSlot;
+        state.p2pPlayers.set(state.myPeerId, {
+          id: state.myPeerId,
+          name: state.playerName || 'Host',
+          team: state.myTeam,
+          slot: state.mySlot,
+          look: getMyLook(),
+          isHost: true
+        });
+        for (let i = 0; i < savedPlayers.length; i++) {
+          const sp = savedPlayers[i];
+          if (!sp || sp.isHost || sp.id === state.myPeerId) continue;
+          state.p2pPlayers.set(sp.id, Object.assign({}, sp, { isHost: false }));
+        }
+        state.peerConnected = state.p2pPlayers.size > 1;
+      } else {
+        state.myPeerId = 'host';
+        state.myTeam = 0;
+        state.mySlot = 0;
+        state.peerConnected = false;
+        state.p2pPlayers.set('host', {
+          id: 'host',
+          name: state.playerName || 'Host',
+          team: 0,
+          slot: 0,
+          look: getMyLook(),
+          isHost: true
+        });
+        if (isMig && savedPlayers) {
+          for (let i = 0; i < savedPlayers.length; i++) {
+            const sp = savedPlayers[i];
+            if (!sp || sp.isHost || sp.id === state.myPeerId) continue;
+            const sObj = assignP2PSlot(sp.team);
+            if (sObj) state.p2pPlayers.set(sp.id, { id: sp.id, name: sp.name || 'Jugador', team: sObj.team, slot: sObj.slot, look: sp.look || null, isHost: false });
+          }
+          state.peerConnected = state.p2pPlayers.size > 1;
+        }
+      }
       state.roomPlayers = Array.from(state.p2pPlayers.values());
       rebuildHumanSlots(state.roomPlayers);
       publishFirebaseRoom(code);
-      setStatusMsg(`sala ${code} lista`);
+      if (keepInMatch) {
+        if (migrateOpts.snapshot) reactivatePhysicsBodies(migrateOpts.snapshot);
+        else reactivatePhysicsBodies(null);
+        const snap = buildHostSnapshot();
+        if (snap) sendWs(snap);
+        showInGameToast(`⚠️ ${migrateOpts.leftName || 'Anfitrión'} salió · CPU tomó su lugar · Ahora eres Host`, 3500);
+      } else if (isMig) {
+        setStatusMsg(`Anfitrión salió · Ahora eres Host de ${code}`);
+        showInGameToast(migrateOpts.returnedFrom1v1 ? `⚠️ ${migrateOpts.leftName || 'Anfitrión'} se desconectó · Volviste a sala como Host` : `👑 Ahora eres el anfitrión de la sala`, 3200);
+        if (state.rt && state.rt.ja && state.rt.ja.name === 'partita') {
+          resetMatchRuntimeCounters();
+          openLobby('sala');
+          goToLayout('titolo');
+        }
+      } else {
+        setStatusMsg(`sala ${code} lista`);
+      }
       refreshLobbyUI();
       state.p2pExpireTimer = setTimeout(() => {
         deleteFirebaseRoom(code);
@@ -4225,6 +4346,24 @@
       const onConnected = () => {
         if (isSpectatorMeta) {
           acceptP2PSpectator();
+          return;
+        }
+        if (state.p2pPlayers.has(pid)) {
+          // Surviving peer reconnecting after host migration!
+          state.p2pConns.set(pid, conn);
+          const existingP = state.p2pPlayers.get(pid);
+          try {
+            conn.send({
+              type: 'room_joined',
+              code,
+              peerId: pid,
+              myTeam: existingP.team,
+              mySlot: existingP.slot,
+              cfg: getCurrentRulesCfg(),
+              players: state.roomPlayers
+            });
+          } catch (_) { }
+          updateFirebaseRoomMeta(code);
           return;
         }
         if (state.p2pPlayers.size >= maxP) {
@@ -4290,7 +4429,28 @@
         }
         if (data.type === 'cup_join') {
           if (state.activeAutoCup && state.activeAutoCup.isP2PCup && state.role === 'host') {
-            p2pCupAddPlayer(pid, conn, (data.look && data.look.name) || data.playerName || 'Jugador', data.look || null);
+            p2pCupAddPlayer(pid, conn, (data.look && data.look.name) || data.playerName || 'Jugador', data.look || null, data.rejoinPid);
+          }
+          return;
+        }
+        if (data.type === 'rejoin_guest') {
+          if (state.role === 'host') {
+            state.p2pConns.set(pid, conn);
+            const ex = state.p2pPlayers.get(data.oldPid || pid);
+            if (ex && data.oldPid && data.oldPid !== pid) {
+              state.p2pPlayers.delete(data.oldPid);
+              ex.id = pid;
+              state.p2pPlayers.set(pid, ex);
+            } else if (!ex) {
+              const slotR = assignP2PSlot(data.team);
+              state.p2pPlayers.set(pid, { id: pid, name: data.playerName || 'Jugador', team: typeof data.team === 'number' ? data.team : (slotR ? slotR.team : 1), slot: typeof data.slot === 'number' ? data.slot : (slotR ? slotR.slot : 0), look: data.look || null, isHost: false });
+            }
+            state.roomPlayers = Array.from(state.p2pPlayers.values());
+            rebuildHumanSlots(state.roomPlayers);
+            const myInfo = state.p2pPlayers.get(pid);
+            try { conn.send({ type: 'room_joined', code, peerId: pid, myTeam: myInfo.team, mySlot: myInfo.slot, cfg: getCurrentRulesCfg(), players: state.roomPlayers }); } catch (_) { }
+            sendWs({ type: 'room_players', players: state.roomPlayers, cfg: getCurrentRulesCfg() });
+            updateFirebaseRoomMeta(code);
           }
           return;
         }
@@ -4375,35 +4535,332 @@
     peer.on('error', (err) => setStatusMsg('Error P2P: ' + (err.type || err.message), true));
   }
 
+  function reactivatePhysicsBodies(snap) {
+    const rt = ensureRuntime();
+    if (!rt || !rt.ja) return;
+    if (snap) {
+      if (snap.c) {
+        const c = snap.c;
+        if (typeof c.p1 === 'number') state.p1Count = c.p1;
+        if (typeof c.p2 === 'number') state.p2Count = c.p2;
+        if (typeof c.ps === 'number') state.pitchScale = c.ps;
+        if (typeof c.ep === 'boolean') state.propScale = c.ep;
+        if (typeof c.rt === 'number') state.roundsTarget = c.rt;
+        if (typeof c.r0 === 'number') state.round0 = c.r0;
+        if (typeof c.r1 === 'number') state.round1 = c.r1;
+        if (typeof c.cr === 'number') state.currentRound = c.cr;
+      }
+      if (snap.v) {
+        for (const k in snap.v) setVar(k, snap.v[k]);
+      }
+      if (snap.o && rt.ja.name === 'partita') {
+        for (let ti = 0; ti < SYNC_TYPES.length; ti++) {
+          const t = state.types[SYNC_TYPES[ti]];
+          const arr = snap.o[ti];
+          if (!t || !t.i || !arr) continue;
+          const cnt = Math.min(t.i.length, (arr.length / 3) | 0);
+          for (let i = 0; i < cnt; i++) {
+            const inst = t.i[i];
+            inst.x = arr[i * 3];
+            inst.y = arr[i * 3 + 1];
+            inst.q = arr[i * 3 + 2];
+            if (typeof inst.Na === 'function') inst.Na();
+            if (typeof inst.ua === 'function') inst.ua();
+          }
+        }
+      }
+    }
+    const wakeTypes = SYNC_TYPES.concat(['t30', 't31', 't50']);
+    for (let ti = 0; ti < wakeTypes.length; ti++) {
+      const tn = wakeTypes[ti];
+      const t = state.types[tn];
+      if (!t || !t.i) continue;
+      for (let i = 0; i < t.i.length; i++) {
+        const inst = t.i[i];
+        if (!inst) continue;
+        if (tn === 't1') inst.me = true;
+        if (inst.X) {
+          for (let xi = 0; xi < inst.X.length; xi++) {
+            const beh = inst.X[xi];
+            if (beh) {
+              beh.enabled = true;
+              if (beh.body && typeof beh.body.Ef === 'function') {
+                try { beh.body.Ef(true); } catch (_) { }
+              }
+            }
+          }
+        }
+        if (tn === 't1' || tn === 't4') {
+          movePhysicsInstCleanly(inst, inst.x, inst.y);
+        }
+      }
+    }
+  }
+
+  function openDistributedMatchPeer(msg) {
+    cleanupP2PSubMatch();
+    if (!msg || typeof window.Peer === 'undefined' || !msg.matchPeerCode) return;
+    const matchCode = msg.matchPeerCode;
+    if (msg.p2pMatchRole === 'host') {
+      state.p2pSubMatchRole = 'host';
+      state.role = 'host';
+      const subPeer = new window.Peer(getPeerIdForRoom(matchCode, 0), PEER_ICE_CFG);
+      state.p2pSubPeer = subPeer;
+      subPeer.on('connection', (conn) => {
+        const pid = conn.peer || ('sp_' + Math.random().toString(36).slice(2, 8));
+        const isSpec = Boolean(conn.metadata && conn.metadata.spectate);
+        const onSubOpen = () => {
+          if (isSpec) {
+            state.p2pSubSpecs.add(conn);
+            try { conn.send({ type: 'spectate_joined', code: matchCode, hostName: state.playerName, cfg: getCurrentRulesCfg(), players: state.roomPlayers, inMatch: true, spectatorCount: state.p2pSubSpecs.size, autoTid: msg.tid, autoMatchId: msg.matchId }); } catch (_) { }
+          } else {
+            state.p2pSubConns.set(pid, conn);
+            state.peerConnected = true;
+            try { conn.send({ type: 'start_match', cfg: getCurrentRulesCfg(), players: state.roomPlayers }); } catch (_) { }
+          }
+        };
+        if (conn.open) onSubOpen();
+        else conn.on('open', onSubOpen);
+        conn.on('data', (data) => {
+          if (!data || typeof data !== 'object') return;
+          if (isSpec) {
+            if (data.type === 'leave_spectate') state.p2pSubSpecs.delete(conn);
+            return;
+          }
+          if (data.type === 'spectate_join') {
+            state.p2pSubSpecs.add(conn);
+            try { conn.send({ type: 'spectate_joined', code: matchCode, hostName: state.playerName, cfg: getCurrentRulesCfg(), players: state.roomPlayers, inMatch: true, spectatorCount: state.p2pSubSpecs.size, autoTid: msg.tid, autoMatchId: msg.matchId }); } catch (_) { }
+            return;
+          }
+          if (data.type === 'impulse') {
+            data.team = 1; data.slot = 0;
+          }
+          handleWsMessage(data);
+        });
+        const onSubDrop = () => {
+          if (state.p2pSubSpecs.has(conn)) { state.p2pSubSpecs.delete(conn); return; }
+          state.p2pSubConns.delete(pid);
+          if (state.p2pSubMatchRole === 'host') {
+            state.roomPlayers = state.roomPlayers.filter((p) => p.team === 0);
+            rebuildHumanSlots(state.roomPlayers);
+            state.peerConnected = false;
+            showInGameToast(`⚠️ ${msg.oppName || 'Rival'} salió · CPU tomó su lugar`, 3200);
+          }
+        };
+        conn.on('close', onSubDrop);
+        conn.on('error', onSubDrop);
+      });
+    } else if (msg.p2pMatchRole === 'guest') {
+      state.p2pSubMatchRole = 'guest';
+      state.role = 'guest';
+      const subPeer = new window.Peer(PEER_ICE_CFG);
+      state.p2pSubPeer = subPeer;
+      subPeer.on('open', () => {
+        const sConn = subPeer.connect(getPeerIdForRoom(matchCode, 0), { reliable: false });
+        state.p2pSubConn = sConn;
+        sConn.on('open', () => {
+          state.peerConnected = true;
+          sendMyLook();
+        });
+        sConn.on('data', (data) => handleWsMessage(data));
+        sConn.on('close', () => {
+          if (state.p2pSubMatchRole !== 'guest') return;
+          // Rival match host left mid-match! Claim forfeit win cleanly inside cup without crashing out!
+          cleanupP2PSubMatch();
+          if (state.activeAutoCup && state.activeAutoMatchId && state.p2pConn && state.p2pConn.open) {
+            try {
+              state.p2pConn.send({ type: 'auto_match_done', tid: state.activeAutoCup.tid, matchId: state.activeAutoMatchId, s0: 0, s1: 1, rs: [{ r: 1, s0: 0, s1: 1 }] });
+            } catch (_) { }
+            state.activeAutoMatchId = null;
+            resetMatchRuntimeCounters();
+            openLobby('torneo');
+            goToLayout('titolo');
+            showInGameToast(`⚠️ ${msg.oppName || 'Rival'} salió · Ganaste por abandono`, 3200);
+          } else {
+            // If Cup Coordinator also died, finish locally vs CPU
+            state.p2pSoloCupMode = true;
+            state.role = 'host';
+            reactivatePhysicsBodies(null);
+            showInGameToast(`⚠️ ${msg.oppName || 'Rival'} salió · CPU tomó su lugar`, 3200);
+          }
+        });
+      });
+    }
+  }
+
+  function handleP2PRoomHostDisconnect(code) {
+    if (state._voluntaryLeave || state.role !== 'guest' || !code) {
+      handlePeerDisconnect('host');
+      return;
+    }
+    const oldHost = state.roomPlayers.find((p) => p.isHost) || { name: 'Anfitrión', id: 'host' };
+    const survivors = state.roomPlayers.filter((p) => !p.isHost && p.id);
+    if (!survivors.length) {
+      handlePeerDisconnect('host', { name: oldHost.name });
+      return;
+    }
+    const inPartitaNow = Boolean(state.rt && state.rt.ja && state.rt.ja.name === 'partita');
+    const maxCap = state.p1Count + state.p2Count;
+    const stayInMatch = inPartitaNow && (survivors.length >= 2 || maxCap > 2);
+    const nextEpoch = (state.hostEpoch || 0) + 1;
+    const elected = survivors[0];
+    if (elected.id === state.myPeerId) {
+      const snap = (state._lastP2PSnap || Object.keys(state._cachedVars).length)
+        ? { c: state._cachedCfg, v: state._cachedVars, o: state._lastP2PSnap && state._lastP2PSnap.o ? state._lastP2PSnap.o : null }
+        : null;
+      startP2PHost({
+        code,
+        epoch: nextEpoch,
+        inMatch: stayInMatch,
+        returnedFrom1v1: inPartitaNow && !stayInMatch,
+        leftName: oldHost.name || 'Anfitrión',
+        players: survivors,
+        snapshot: snap
+      });
+    } else {
+      // Surviving non-elected guest: wait briefly and reconnect to newly promoted Host!
+      setStatusMsg(`Reconectando con nuevo anfitrión (${elected.name})...`);
+      showInGameToast(`⚠️ ${oldHost.name || 'Anfitrión'} salió · Nuevo Host: ${elected.name}`, 3200);
+      setTimeout(() => {
+        if (state._voluntaryLeave || !state.roomCode) return;
+        const myTeamKeep = state.myTeam, mySlotKeep = state.mySlot, oldPidKeep = state.myPeerId;
+        if (!stayInMatch && inPartitaNow) {
+          resetMatchRuntimeCounters();
+          openLobby('sala');
+          goToLayout('titolo');
+        }
+        startP2PGuest(code, { epoch: nextEpoch, rejoin: { oldPid: oldPidKeep, team: myTeamKeep, slot: mySlotKeep }, keepRoomState: true });
+      }, 550);
+    }
+  }
+
+  function handleP2PCupHostDisconnect() {
+    const cup = state.activeAutoCup;
+    if (!cup || !cup.isP2PCup || state._voluntaryLeave) {
+      handlePeerDisconnect('host');
+      return;
+    }
+    const oldHost = cup.players.find((p) => p.pid === 'host' || p.isOwner) || { name: cup.ownerName || 'Anfitrión', pid: 'host' };
+    const oldHostPid = oldHost.pid || 'host';
+    cup.players = cup.players.filter((p) => p.pid !== oldHostPid);
+    const survivors = cup.players.filter((p) => p.alive !== false && p.pid) .concat(cup.players.filter((p) => p.alive === false && p.pid));
+    if (!survivors.length) {
+      handlePeerDisconnect('host', { name: oldHost.name });
+      return;
+    }
+    // Forfeit Coordinator's open match cleanly if mid-round
+    if (cup.status === 'playing' && Array.isArray(cup.bracket)) {
+      for (let i = 0; i < cup.bracket.length; i++) {
+        const m = cup.bracket[i];
+        if (m.status === 'playing' && (m.aPid === oldHostPid || m.bPid === oldHostPid)) {
+          const s0 = m.aPid === oldHostPid ? 0 : 1;
+          const s1 = m.bPid === oldHostPid ? 0 : 1;
+          const isGrp = cup.phase === 'groups' && typeof m.grpIdx === 'number' && cup.groups[m.grpIdx];
+          m.sa = s0; m.sb = s1; m.rs = [{ r: 1, s0, s1 }];
+          m.winner = s0 > s1 ? (m._a || { pid: m.aPid, name: m.aName, flag: m.aFlag }) : (m._b || { pid: m.bPid, name: m.bName, flag: m.bFlag });
+          m.status = 'done';
+          if (isGrp) applyP2PGroupScore(cup.groups[m.grpIdx].rows, m.idxA, m.idxB, s0, s1);
+        }
+      }
+    }
+    const elected = survivors[0];
+    const nextEpoch = (Number(cup.epoch) || state.hostEpoch || 0) + 1;
+    const noticeMsg = `⚠️ ${oldHost.name || 'Anfitrión'} salió · ${elected.name} administra el torneo`;
+    cup.lastNotice = { text: noticeMsg, at: Date.now() };
+    cup.epoch = nextEpoch;
+    cup.ownerName = elected.name;
+    elected.isOwner = true;
+
+    if (elected.pid === state.myPeerId) {
+      // I am elected Cup Coordinator! Remap my pid to 'host' inside cup while preserving my match/bracket!
+      const prevMyPid = state.myPeerId;
+      elected.pid = 'host';
+      for (let gi = 0; gi < (cup.groups || []).length; gi++) {
+        for (let r = 0; r < cup.groups[gi].rows.length; r++) {
+          if (cup.groups[gi].rows[r] && cup.groups[gi].rows[r].pid === prevMyPid) cup.groups[gi].rows[r].pid = 'host';
+        }
+      }
+      for (let bi = 0; bi < (cup.bracket || []).length; bi++) {
+        const bm = cup.bracket[bi];
+        if (bm.aPid === prevMyPid) bm.aPid = 'host';
+        if (bm.bPid === prevMyPid) bm.bPid = 'host';
+        if (bm._a && bm._a.pid === prevMyPid) bm._a.pid = 'host';
+        if (bm._b && bm._b.pid === prevMyPid) bm._b.pid = 'host';
+        if (bm.winner && bm.winner.pid === prevMyPid) bm.winner.pid = 'host';
+      }
+      const playingSolo = Boolean(state.p2pSoloCupMode || state.p2pSubMatchRole);
+      startP2PCupHost(null, { migrateCup: cup, epoch: nextEpoch, keepInMatch: playingSolo });
+      if (state.p2pSoloCupMode) {
+        state.p2pSoloCupMode = false;
+      }
+      showInGameToast(noticeMsg, 3400);
+    } else {
+      showInGameToast(noticeMsg, 3200);
+      setTimeout(() => {
+        if (state._voluntaryLeave || !state.activeAutoCup) return;
+        startP2PGuest(cup.code, { cupJoin: true, epoch: nextEpoch, rejoinPid: state.myPeerId, keepRoomState: true });
+      }, 550);
+    }
+  }
+
   function startP2PGuest(code, opts) {
     if (typeof window.Peer === 'undefined') {
       return setStatusMsg('cargando recursos globales...', true);
     }
-    cleanupP2P();
+    const keepState = Boolean(opts && opts.keepRoomState);
+    if (!keepState) cleanupP2P();
+    else {
+      if (state.p2pConn) { try { state.p2pConn.close(); } catch (_) { } state.p2pConn = null; }
+      if (state.p2pPeer) { try { state.p2pPeer.destroy(); } catch (_) { } state.p2pPeer = null; }
+    }
     const isCupJoin = Boolean(opts && opts.cupJoin);
-    setStatusMsg('conectando a ' + (isCupJoin ? 'torneo ' : 'sala ') + code + '...');
+    const pub = (state.publicRooms || []).find((r) => r && r.code === code);
+    const targetEpoch = (opts && typeof opts.epoch === 'number') ? opts.epoch : (pub && pub.epoch ? pub.epoch : 0);
+    state.hostEpoch = targetEpoch;
+    const targetPeerId = (opts && opts.activePeerId) || (pub && pub.activePeerId) || getPeerIdForRoom(code, targetEpoch);
+    if (!keepState) setStatusMsg('conectando a ' + (isCupJoin ? 'torneo ' : 'sala ') + code + '...');
     const peer = new window.Peer(PEER_ICE_CFG);
     state.p2pPeer = peer;
     peer.on('open', () => {
-      const conn = peer.connect('swc-' + code, { reliable: false });
+      const conn = peer.connect(targetPeerId, { reliable: false });
       state.p2pConn = conn;
       conn.on('open', () => {
-        state.myPeerId = peer.id;
+        state.myPeerId = (opts && opts.rejoinPid) || (opts && opts.rejoin && opts.rejoin.oldPid) || peer.id;
         state.roomCode = code;
         state.role = 'guest';
         state.mode = 'online';
         setStatusMsg(`conectado a ${isCupJoin ? 'copa ' : 'sala '}${code}`);
-        if (isCupJoin) {
-          try { conn.send({ type: 'cup_join', playerName: state.playerName, look: getMyLook() }); } catch (_) { }
+        if (opts && opts.rejoin) {
+          try { conn.send({ type: 'rejoin_guest', oldPid: opts.rejoin.oldPid, team: opts.rejoin.team, slot: opts.rejoin.slot, playerName: state.playerName, look: getMyLook() }); } catch (_) { }
+        } else if (isCupJoin) {
+          try { conn.send({ type: 'cup_join', rejoinPid: (opts && opts.rejoinPid) || null, playerName: state.playerName, look: getMyLook() }); } catch (_) { }
         } else {
           sendMyLook();
         }
       });
       conn.on('data', (data) => handleWsMessage(data));
-      conn.on('close', () => handlePeerDisconnect('host'));
+      conn.on('close', () => {
+        if (state._voluntaryLeave) return;
+        if (state.activeAutoCup && state.activeAutoCup.isP2PCup) handleP2PCupHostDisconnect();
+        else handleP2PRoomHostDisconnect(code);
+      });
       conn.on('error', () => setStatusMsg('no se pudo conectar a ' + code, true));
     });
-    peer.on('error', () => setStatusMsg((isCupJoin ? 'torneo ' : 'sala ') + code + ' no encontrado', true));
+    peer.on('error', () => {
+      if (!(opts && opts._fbRetried) && FIREBASE_RTDB_URL) {
+        fetch(`${FIREBASE_RTDB_URL}/rooms/${code}.json`)
+          .then((r) => r.json())
+          .then((fb) => {
+            if (fb && fb.activePeerId && fb.activePeerId !== targetPeerId) {
+              startP2PGuest(code, Object.assign({}, opts, { activePeerId: fb.activePeerId, epoch: Number(fb.epoch) || targetEpoch, _fbRetried: true }));
+            } else {
+              setStatusMsg((isCupJoin ? 'torneo ' : 'sala ') + code + ' no encontrado', true);
+            }
+          }).catch(() => setStatusMsg((isCupJoin ? 'torneo ' : 'sala ') + code + ' no encontrado', true));
+      } else {
+        setStatusMsg((isCupJoin ? 'torneo ' : 'sala ') + code + ' no encontrado', true);
+      }
+    });
   }
 
   function joinRoomByCode(rawCode, asCup) {
@@ -4462,7 +4919,15 @@
       if (v) voteCounts[v] = (voteCounts[v] || 0) + 1;
     }
     cup.voteCounts = voteCounts;
-    sendWs({ type: 'auto_tour_state', cup: JSON.parse(JSON.stringify(cup)) });
+    const cupSnap = JSON.parse(JSON.stringify(cup));
+    sendWs({ type: 'auto_tour_state', cup: cupSnap });
+    if (cup.code && FIREBASE_RTDB_URL) {
+      fetch(`${FIREBASE_RTDB_URL}/cups/${cup.code}.json`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(cupSnap)
+      }).catch(() => { });
+    }
     if (state.isPublicRoom && cup.code && FIREBASE_RTDB_URL) {
       const cfg = getCurrentRulesCfg();
       const now = Date.now();
@@ -4471,7 +4936,9 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           code: cup.code,
-          hostName: state.playerName || 'Host',
+          epoch: cup.epoch || state.hostEpoch || 0,
+          activePeerId: getPeerIdForRoom(cup.code, cup.epoch || state.hostEpoch || 0),
+          hostName: cup.ownerName || state.playerName || 'Host',
           isCup: true,
           cupSize: cup.targetSize,
           cupStatus: cup.status,
@@ -4488,22 +4955,33 @@
     }
   }
 
-  function startP2PCupHost(seedPlayers) {
+  function startP2PCupHost(seedPlayers, migOpts) {
     if (typeof window.Peer === 'undefined') {
       return setStatusMsg('cargando recursos globales...', true);
     }
     if (_p2pCupTimer) { clearInterval(_p2pCupTimer); _p2pCupTimer = null; }
+    const isMig = Boolean(migOpts && migOpts.migrateCup);
     const keepConns = seedPlayers ? Array.from(state.p2pConns.entries()) : [];
     const existingPeer = seedPlayers ? state.p2pPeer : null;
-    if (!seedPlayers) cleanupP2P();
-    const code = (seedPlayers && state.roomCode) ? state.roomCode : genP2PCode();
+    if (!seedPlayers) {
+      if (isMig && migOpts.keepInMatch) {
+        if (state.p2pConn) { try { state.p2pConn.close(); } catch (_) { } state.p2pConn = null; }
+        if (state.p2pPeer) { try { state.p2pPeer.destroy(); } catch (_) { } state.p2pPeer = null; }
+      } else {
+        cleanupP2P();
+      }
+    }
+    const cup = isMig ? migOpts.migrateCup : null;
+    const code = isMig ? cup.code : ((seedPlayers && state.roomCode) ? state.roomCode : genP2PCode());
+    const nextEpoch = isMig ? (Number(migOpts.epoch) || 1) : 0;
+    state.hostEpoch = nextEpoch;
     const tpCur = getTournamentPreset();
-    const cupSize = tpCur.groups > 0
+    const cupSize = isMig ? cup.targetSize : (tpCur.groups > 0
       ? tpCur.groups * 4
-      : (tpCur.koSize > 0 ? tpCur.koSize : ([4, 6, 8, 16, 32].includes(state.friendCupSize) ? state.friendCupSize : 8));
+      : (tpCur.koSize > 0 ? tpCur.koSize : ([4, 6, 8, 16, 32].includes(state.friendCupSize) ? state.friendCupSize : 8)));
     state.friendCupSize = cupSize;
     state.p2pCupSize = cupSize;
-    const dyn = getP2PDynPhase(cupSize, tpCur.id);
+    const dyn = getP2PDynPhase(cupSize, isMig ? cup.tn : tpCur.id);
     const myReg = getRegionPreset();
     const natList = myReg.nations || TOURNAMENT_NATIONS;
     const myFlag = natList[0] || 'ARGENTINA';
@@ -4511,54 +4989,61 @@
     state.role = 'host';
     state.myPeerId = 'host';
     state.roomCode = code;
-    state.hubTab = 'torneo';
-    state.autoCupGroupsView = dyn.phase === 'groups';
-    const initialPlayers = [];
-    if (seedPlayers && seedPlayers.length) {
-      for (let i = 0; i < seedPlayers.length; i++) {
-        const sp = seedPlayers[i];
-        initialPlayers.push({ pid: sp.id || (sp.isHost ? 'host' : 'g_' + i), name: sp.name || 'Jugador', flag: natList[i % natList.length], look: sp.look || null, alive: true, isOwner: Boolean(sp.isHost), vote: null });
-      }
-    } else {
-      initialPlayers.push({ pid: 'host', name: state.playerName || 'Host', flag: myFlag, look: getMyLook(), alive: true, isOwner: true, vote: null });
+    if (!isMig || !migOpts.keepInMatch) {
+      state.hubTab = 'torneo';
+      state.autoCupGroupsView = dyn.phase === 'groups';
     }
-    const cup = {
-      tid: 'FB_' + code,
-      code,
-      isP2PCup: true,
-      tn: tpCur.id !== 'off' ? tpCur.id : `ko_${cupSize}`,
-      title: `COPA ${String(state.playerName || 'HOST').slice(0, 8)}`.toUpperCase(),
-      isGameHosted: false,
-      isPublic: state.friendCupPublic,
-      ownerName: state.playerName || 'Host',
-      status: 'lobby',
-      phase: dyn.phase,
-      phaseTitle: dyn.title,
-      targetSize: cupSize,
-      rounds: state.roundsTarget === 2 ? 2 : 1,
-      rg: myReg.id,
-      me: getMatchEndPreset().id,
-      p1: state.p1Count,
-      p2: state.p2Count,
-      matchday: 0,
-      groups: [],
-      voteEndsAt: 0,
-      voteCounts: {},
-      lobbySecsLeft: 0,
-      players: initialPlayers,
-      bracket: [],
-      byes: [],
-      eliminated: [],
-      champion: '',
-      createdAt: Date.now()
-    };
-    state.activeAutoCup = cup;
-    setStatusMsg(`creando copa ${cupSize} jugadores...`);
-    const peer = existingPeer || new window.Peer('swc-' + code, PEER_ICE_CFG);
+    let activeCup = cup;
+    if (!isMig) {
+      const initialPlayers = [];
+      if (seedPlayers && seedPlayers.length) {
+        for (let i = 0; i < seedPlayers.length; i++) {
+          const sp = seedPlayers[i];
+          initialPlayers.push({ pid: sp.id || (sp.isHost ? 'host' : 'g_' + i), name: sp.name || 'Jugador', flag: natList[i % natList.length], look: sp.look || null, alive: true, isOwner: Boolean(sp.isHost), vote: null });
+        }
+      } else {
+        initialPlayers.push({ pid: 'host', name: state.playerName || 'Host', flag: myFlag, look: getMyLook(), alive: true, isOwner: true, vote: null });
+      }
+      activeCup = {
+        tid: 'FB_' + code,
+        code,
+        epoch: 0,
+        isP2PCup: true,
+        tn: tpCur.id !== 'off' ? tpCur.id : `ko_${cupSize}`,
+        title: `COPA ${String(state.playerName || 'HOST').slice(0, 8)}`.toUpperCase(),
+        isGameHosted: false,
+        isPublic: state.friendCupPublic,
+        ownerName: state.playerName || 'Host',
+        status: 'lobby',
+        phase: dyn.phase,
+        phaseTitle: dyn.title,
+        targetSize: cupSize,
+        rounds: state.roundsTarget === 2 ? 2 : 1,
+        rg: myReg.id,
+        me: getMatchEndPreset().id,
+        p1: state.p1Count,
+        p2: state.p2Count,
+        matchday: 0,
+        groups: [],
+        voteEndsAt: 0,
+        voteCounts: {},
+        lobbySecsLeft: 0,
+        players: initialPlayers,
+        bracket: [],
+        byes: [],
+        eliminated: [],
+        champion: '',
+        lastNotice: null,
+        createdAt: Date.now()
+      };
+    }
+    state.activeAutoCup = activeCup;
+    if (!isMig) setStatusMsg(`creando copa ${cupSize} jugadores...`);
+    const peer = existingPeer || new window.Peer(getPeerIdForRoom(code, nextEpoch), PEER_ICE_CFG);
     state.p2pPeer = peer;
     const onPeerOpen = () => {
       syncP2PCupStateAndFirebase();
-      setStatusMsg(`copa ${code} lista (${cup.players.length}/${cupSize})`);
+      setStatusMsg(isMig ? `Administras copa ${code}` : `copa ${code} lista (${activeCup.players.length}/${cupSize})`);
       refreshLobbyUI();
       if (seedPlayers && seedPlayers.length) {
         p2pCupLaunchFromVoting();
@@ -4581,7 +5066,7 @@
       conn.on('data', (data) => {
         if (!data || typeof data !== 'object') return;
         if (data.type === 'cup_join') {
-          p2pCupAddPlayer(pid, conn, (data.look && data.look.name) || data.playerName || 'Jugador', data.look || null);
+          p2pCupAddPlayer(pid, conn, (data.look && data.look.name) || data.playerName || 'Jugador', data.look || null, data.rejoinPid);
           return;
         }
         if (data.type === 'spectate_join') {
@@ -4596,6 +5081,7 @@
           return;
         }
         if (data.type === 'vote_auto_tournament') { p2pCupRecordVote(pid, data.me); return; }
+        if (data.type === 'auto_match_done') { p2pCupResolveMatch(data.matchId, Number(data.s0) || 0, Number(data.s1) || 0, data.rs || []); return; }
         if (data.type === 'leave_auto_tournament') { p2pCupRemovePlayer(pid); return; }
         if (data.type === 'impulse' && state.p2pPlayers.has(pid)) {
           const pp = state.p2pPlayers.get(pid);
@@ -4623,9 +5109,18 @@
     }, 350);
   }
 
-  function p2pCupAddPlayer(pid, conn, name, look) {
+  function p2pCupAddPlayer(pid, conn, name, look, rejoinPid) {
     const cup = state.activeAutoCup;
-    if (!cup || !cup.isP2PCup || cup.status !== 'lobby') return;
+    if (!cup || !cup.isP2PCup) return;
+    if (rejoinPid) {
+      const existing = cup.players.find((p) => p.pid === rejoinPid);
+      if (existing) {
+        state.p2pConns.set(rejoinPid, conn);
+        try { conn.send({ type: 'auto_tour_state', cup: JSON.parse(JSON.stringify(cup)) }); } catch (_) { }
+        return;
+      }
+    }
+    if (cup.status !== 'lobby') return;
     if (cup.players.some((p) => p.pid === pid)) return;
     if (cup.players.length >= cup.targetSize) {
       try { conn.send({ type: 'error', message: 'Torneo lleno.' }); } catch (_) { }
@@ -4643,7 +5138,22 @@
   function p2pCupRemovePlayer(pid) {
     const cup = state.activeAutoCup;
     if (!cup || !cup.isP2PCup) return;
+    const left = cup.players.find((p) => p.pid === pid);
     cup.players = cup.players.filter((p) => p.pid !== pid);
+    if (left) {
+      cup.lastNotice = { text: `⚠️ ${left.name || 'Jugador'} salió del torneo`, at: Date.now() };
+      if (cup.status === 'playing') {
+        for (let i = 0; i < cup.bracket.length; i++) {
+          const m = cup.bracket[i];
+          if (m.status === 'playing' && (m.aPid === pid || m.bPid === pid)) {
+            const s0 = m.aPid === pid ? 0 : 1;
+            const s1 = m.bPid === pid ? 0 : 1;
+            p2pCupResolveMatch(m.id, s0, s1, [{ r: 1, s0, s1 }]);
+            return;
+          }
+        }
+      }
+    }
     syncP2PCupStateAndFirebase();
   }
 
@@ -4746,34 +5256,85 @@
   function p2pCupDispatchActiveMatches() {
     const cup = state.activeAutoCup;
     cup.status = 'playing';
-    syncP2PCupStateAndFirebase();
     const liveMatches = cup.bracket.filter((m) => m.status === 'playing');
     const hostMatch = liveMatches.find((m) => m.aPid === 'host' || m.bPid === 'host');
-    // Dispatch independent solo-vs-CPU matches to any remote humans NOT playing against Host right now!
+    // Dispatch independent distributed matches (Host vs CPU, Guest1 vs Guest2 via Guest1's own Peer server, or Guest vs CPU!)
     for (let i = 0; i < liveMatches.length; i++) {
       const lm = liveMatches[i];
       if (lm === hostMatch) continue;
-      const hum = lm.aPid ? lm._a : (lm.bPid ? lm._b : null);
-      const cpuOpp = lm.aPid ? lm._b : lm._a;
-      if (hum && hum.pid && state.p2pConns.has(hum.pid)) {
-        try {
-          state.p2pConns.get(hum.pid).send({
-            type: 'auto_match_start',
-            p2pSoloMatch: true,
-            tid: cup.tid,
-            matchId: lm.id,
-            code: cup.code,
-            role: 'host',
-            myTeam: 0,
-            mySlot: 0,
-            phaseTitle: cup.phaseTitle,
-            oppName: (cpuOpp && cpuOpp.name) || 'CPU',
-            cfg: getCurrentRulesCfg(),
-            players: [{ id: hum.pid, name: hum.name, team: 0, slot: 0, look: hum.look || null, isHost: true }]
-          });
-        } catch (_) { }
+      if (lm.aPid && lm.bPid) {
+        // Two non-Coordinator humans face each other: Player A self-hosts sub-match Peer server!
+        const matchPeerCode = `${cup.code}M${cup.matchday || 0}${i}`;
+        lm.roomCode = matchPeerCode;
+        const pA = lm._a, pB = lm._b;
+        const subRoster = [
+          { id: pA.pid, name: pA.name, team: 0, slot: 0, look: pA.look || null, isHost: true },
+          { id: pB.pid, name: pB.name, team: 1, slot: 0, look: pB.look || null, isHost: false }
+        ];
+        if (state.p2pConns.has(pA.pid)) {
+          try {
+            state.p2pConns.get(pA.pid).send({
+              type: 'auto_match_start',
+              p2pMatchRole: 'host',
+              matchPeerCode,
+              tid: cup.tid,
+              matchId: lm.id,
+              code: cup.code,
+              role: 'host',
+              myTeam: 0,
+              mySlot: 0,
+              phaseTitle: cup.phaseTitle,
+              oppPid: pB.pid,
+              oppName: pB.name,
+              cfg: getCurrentRulesCfg(),
+              players: subRoster
+            });
+          } catch (_) { }
+        }
+        if (state.p2pConns.has(pB.pid)) {
+          try {
+            state.p2pConns.get(pB.pid).send({
+              type: 'auto_match_start',
+              p2pMatchRole: 'guest',
+              matchPeerCode,
+              tid: cup.tid,
+              matchId: lm.id,
+              code: cup.code,
+              role: 'guest',
+              myTeam: 1,
+              mySlot: 0,
+              phaseTitle: cup.phaseTitle,
+              oppPid: pA.pid,
+              oppName: pA.name,
+              cfg: getCurrentRulesCfg(),
+              players: subRoster
+            });
+          } catch (_) { }
+        }
+      } else {
+        const hum = lm.aPid ? lm._a : (lm.bPid ? lm._b : null);
+        const cpuOpp = lm.aPid ? lm._b : lm._a;
+        if (hum && hum.pid && state.p2pConns.has(hum.pid)) {
+          try {
+            state.p2pConns.get(hum.pid).send({
+              type: 'auto_match_start',
+              p2pSoloMatch: true,
+              tid: cup.tid,
+              matchId: lm.id,
+              code: cup.code,
+              role: 'host',
+              myTeam: 0,
+              mySlot: 0,
+              phaseTitle: cup.phaseTitle,
+              oppName: (cpuOpp && cpuOpp.name) || 'CPU',
+              cfg: getCurrentRulesCfg(),
+              players: [{ id: hum.pid, name: hum.name, team: 0, slot: 0, look: hum.look || null, isHost: true }]
+            });
+          } catch (_) { }
+        }
       }
     }
+    syncP2PCupStateAndFirebase();
     if (hostMatch) {
       state.activeAutoMatchId = hostMatch.id;
       const opp = hostMatch.aPid === 'host' ? hostMatch._b : hostMatch._a;
@@ -4949,20 +5510,24 @@
     p2pCupFinishRoundCheck();
   }
 
-  function startP2PSpectator(code) {
+  function startP2PSpectator(code, extra) {
     if (typeof window.Peer === 'undefined') {
       return setStatusMsg('cargando recursos globales...', true);
     }
-    cleanupP2P();
-    state.spectating = { code };
+    const keepCupConn = Boolean(state.activeAutoCup && state.activeAutoCup.isP2PCup && state.p2pConn && state.p2pConn.open);
+    if (!keepCupConn) cleanupP2P();
+    else cleanupP2PSubMatch();
+    state.spectating = Object.assign({ code }, extra || {});
     setStatusMsg('conectando espectador ' + code + '...');
     const peer = new window.Peer(PEER_ICE_CFG);
-    state.p2pPeer = peer;
+    if (keepCupConn) state.p2pSubPeer = peer;
+    else state.p2pPeer = peer;
     peer.on('open', () => {
-      const conn = peer.connect('swc-' + code, { reliable: false, metadata: { spectate: true } });
-      state.p2pConn = conn;
+      const conn = peer.connect(getPeerIdForRoom(code, 0), { reliable: false, metadata: { spectate: true } });
+      if (keepCupConn) state.p2pSubConn = conn;
+      else state.p2pConn = conn;
       conn.on('open', () => {
-        state.myPeerId = peer.id;
+        if (!keepCupConn) state.myPeerId = peer.id;
         try { conn.send({ type: 'spectate_join', code }); } catch (_) { }
       });
       conn.on('data', (data) => handleWsMessage(data));
@@ -4990,7 +5555,7 @@
       if (state.activeAutoCup && state.p2pConn && state.p2pConn.open && state.roomCode === clean) {
         try { state.p2pConn.send(Object.assign({ type: 'spectate_join', code: clean }, extra || {})); } catch (_) { }
       } else {
-        startP2PSpectator(clean);
+        startP2PSpectator(clean, extra);
       }
     } else {
       connectWs(() => sendWs(Object.assign({ type: 'spectate_room', code: clean }, extra || {})));
@@ -6427,8 +6992,15 @@
   }
 
   function leaveOrCloseCurrentRoom(resetToCpu) {
+    state._voluntaryLeave = true;
+    setTimeout(() => { state._voluntaryLeave = false; }, 400);
     if (state.spectating) {
-      sendWs({ type: 'leave_spectate' });
+      if (state.netKind === 'p2p' && state.p2pSubConn && state.p2pSubConn.open) {
+        try { state.p2pSubConn.send({ type: 'leave_spectate' }); } catch (_) { }
+        cleanupP2PSubMatch();
+      } else {
+        sendWs({ type: 'leave_spectate' });
+      }
       state.spectating = null;
       state.spectatorCount = 0;
     }
@@ -6436,13 +7008,18 @@
     const wasHost = state.role === 'host';
     if (code) {
       if (state.netKind === 'p2p') {
-        if (wasHost) deleteFirebaseRoom(code);
+        const hasSurvivors = (state.activeAutoCup && state.activeAutoCup.isP2PCup && state.activeAutoCup.players.filter((p) => p.pid !== 'host').length > 0) || state.roomPlayers.filter((p) => p.id !== state.myPeerId).length > 0;
+        if (wasHost && !hasSurvivors) deleteFirebaseRoom(code);
+        else if (!wasHost && state.activeAutoCup && state.activeAutoCup.isP2PCup && state.p2pConn && state.p2pConn.open) {
+          try { state.p2pConn.send({ type: 'leave_auto_tournament', tid: state.activeAutoCup.tid }); } catch (_) { }
+        }
         cleanupP2P();
       } else {
         sendWs({ type: wasHost ? 'delete_room' : 'leave_room', code });
       }
     }
     state.roomCode = '';
+    state.hostEpoch = 0;
     state.peerConnected = false;
     state.peerLook = null;
     state.roomPlayers = [];
@@ -6456,6 +7033,9 @@
     state.p2pCupSize = 0;
     state.wasInPartita = false;
     state.snapBuffer.length = 0;
+    state._lastP2PSnap = null;
+    state._cachedVars = {};
+    state._cachedCfg = null;
     state.role = 'host';
     if (resetToCpu) {
       state.mode = 'cpu';
@@ -6684,7 +7264,12 @@
       case 'auto_tour_state':
         if (msg.cup) {
           state.activeAutoCup = msg.cup;
+          if (typeof msg.cup.epoch === 'number') state.hostEpoch = msg.cup.epoch;
           state.hubTab = 'torneo';
+          if (msg.cup.lastNotice && msg.cup.lastNotice.text && msg.cup.lastNotice.at > state._lastCupNoticeAt) {
+            state._lastCupNoticeAt = msg.cup.lastNotice.at;
+            showInGameToast(msg.cup.lastNotice.text, 3000);
+          }
           if (msg.cup.status === 'champion' && msg.cup.champion) {
             triggerCelebration(msg.cup.champion, `¡CAMPEÓN ${msg.cup.title || 'COPA'}!`, '');
           }
@@ -6693,14 +7278,12 @@
             const watched = (msg.cup.bracket || []).find((m) => m.id === state.spectating.autoMatchId);
             if (watched && watched.status === 'done') {
               const nextLive = (msg.cup.bracket || []).find((m) => m.status === 'playing' && m.roomCode);
-              if (nextLive) {
+              if (nextLive && state.netKind !== 'p2p') {
                 sendWs({ type: 'spectate_room', code: nextLive.roomCode, autoTid: msg.cup.tid, autoMatchId: nextLive.id });
+              } else if (nextLive && state.netKind === 'p2p') {
+                spectateRoomByCode(nextLive.roomCode, { autoTid: msg.cup.tid, autoMatchId: nextLive.id });
               } else {
-                sendWs({ type: 'leave_spectate' });
-                state.spectating = null;
-                state.spectatorCount = 0;
-                openLobby('torneo');
-                goToLayout('titolo');
+                leaveSpectateNow();
               }
             }
           }
@@ -6716,7 +7299,9 @@
         state.role = msg.role || 'host';
         state.roomCode = msg.code || '';
         state.activeAutoMatchId = msg.matchId || null;
-        state.myPeerId = msg.role === 'host' ? 'host' : 'g_cup';
+        if (!state.activeAutoCup || !state.activeAutoCup.isP2PCup) {
+          state.myPeerId = msg.role === 'host' ? 'host' : 'g_cup';
+        }
         state.myTeam = typeof msg.myTeam === 'number' ? msg.myTeam : 0;
         state.mySlot = typeof msg.mySlot === 'number' ? msg.mySlot : 0;
         state.spectating = null;
@@ -6737,6 +7322,7 @@
         if (!Array.isArray(msg.players) || msg.players.length <= 1) {
           state.slotLooks['1_0'] = Object.assign({}, state.slotLooks['1_0'] || {}, { name: msg.oppName || 'CPU' });
         }
+        if (msg.p2pMatchRole) openDistributedMatchPeer(msg);
         sendMyLook();
         closeLobby();
         goToLayout('partita');
@@ -6748,9 +7334,10 @@
         state.activeAutoMatchId = null;
         state.tournament = null;
         state.pingMs = null;
-        if (state.p2pSoloCupMode) {
+        cleanupP2PSubMatch();
+        if (state.p2pSoloCupMode || (state.activeAutoCup && state.activeAutoCup.isP2PCup)) {
           state.p2pSoloCupMode = false;
-          state.role = 'guest';
+          state.role = (state.activeAutoCup && state.myPeerId === 'host') ? 'host' : 'guest';
         } else if (state.netKind !== 'p2p') {
           state.roomCode = '';
         }
@@ -6760,7 +7347,9 @@
         resetMatchRuntimeCounters();
         openLobby('torneo');
         goToLayout('titolo');
-        if (msg.winnerName) {
+        if (msg.reason) {
+          showInGameToast(msg.reason, 3200);
+        } else if (msg.winnerName) {
           showInGameToast(`🏁 Partido terminado · Ganó ${msg.winnerName}`, 2600);
         }
         break;
@@ -6858,9 +7447,9 @@
 
       case 'promoted_host':
         state.role = 'host';
-        state.myPeerId = 'host';
-        state.myTeam = 0;
-        state.mySlot = 0;
+        state.myPeerId = msg.peerId || 'host';
+        state.myTeam = typeof msg.myTeam === 'number' ? msg.myTeam : 0;
+        state.mySlot = typeof msg.mySlot === 'number' ? msg.mySlot : 0;
         if (msg.cfg) applyCfgObject(msg.cfg);
         if (Array.isArray(msg.players)) {
           state.roomPlayers = msg.players;
@@ -6869,8 +7458,39 @@
         state.peerConnected = state.roomPlayers.length > 1;
         state.autoStartAt = 0;
         state.snapBuffer.length = 0;
-        setStatusMsg('Anfitrión salió. Ahora eres el anfitrión.');
-        showInGameToast('👑 Ahora eres el anfitrión de la sala', 3000);
+        if (msg.inMatch) {
+          reactivatePhysicsBodies(msg.snapshot || state._lastP2PSnap || null);
+          state.lastSentVarsJson = '';
+          state.lastSentCfgJson = '';
+          const snap = buildHostSnapshot();
+          if (snap) sendWs(snap);
+          showInGameToast(`⚠️ ${msg.leftName || 'Anfitrión'} salió · CPU tomó su lugar · Ahora eres Host`, 3500);
+        } else if (msg.returnedFrom1v1) {
+          resetMatchRuntimeCounters();
+          openLobby('sala');
+          goToLayout('titolo');
+          setStatusMsg(`${msg.leftName || 'Anfitrión'} se desconectó · Volviste a sala como Host`);
+          showInGameToast(`⚠️ ${msg.leftName || 'Anfitrión'} se desconectó · Volviste a sala como Host`, 3400);
+        } else {
+          setStatusMsg(`${msg.leftName || 'Anfitrión'} salió. Ahora eres el anfitrión.`);
+          showInGameToast(`⚠️ ${msg.leftName || 'Anfitrión'} salió · Ahora eres Host`, 3000);
+        }
+        refreshLobbyUI();
+        break;
+
+      case 'host_migrated':
+        if (msg.cfg) applyCfgObject(msg.cfg);
+        if (Array.isArray(msg.players)) {
+          state.roomPlayers = msg.players;
+          rebuildHumanSlots(msg.players);
+        }
+        state.peerConnected = state.roomPlayers.length > 1;
+        showInGameToast(
+          msg.inMatch
+            ? `⚠️ ${msg.leftName || 'Anfitrión'} salió · CPU tomó su lugar · Host: ${msg.hostName || 'Jugador'}`
+            : `⚠️ ${msg.leftName || 'Anfitrión'} salió · Nuevo Host: ${msg.hostName || 'Jugador'}`,
+          3200
+        );
         refreshLobbyUI();
         break;
 
@@ -7040,6 +7660,9 @@
 
       case 'state':
         if (state.mode === 'online' && state.role === 'guest') {
+          if (msg.c) state._cachedCfg = msg.c;
+          if (msg.v) state._cachedVars = Object.assign(state._cachedVars || {}, msg.v);
+          state._lastP2PSnap = msg;
           msg._recvAt = performance.now();
           state.snapBuffer.push(msg);
           if (state.snapBuffer.length > 6) state.snapBuffer.shift();
@@ -8141,8 +8764,9 @@
               state._onlineEndTimer = setTimeout(() => {
                 state._onlineEndTimer = null;
                 state._endingRoom = false;
-                if (state.p2pSoloCupMode && state.p2pConn && state.p2pConn.open) {
+                if ((state.p2pSoloCupMode || state.p2pSubMatchRole === 'host') && state.p2pConn && state.p2pConn.open) {
                   state.p2pSoloCupMode = false;
+                  cleanupP2PSubMatch();
                   state.role = 'guest';
                   state.activeAutoMatchId = null;
                   resetMatchRuntimeCounters();
@@ -11415,7 +12039,10 @@
         );
       }
 
-      if (state.statusMsg && state.statusUntil > 0 && now < state.statusUntil) {
+      if (state.toastText && now < state.toastUntil) {
+        const isAlertL = state.toastText.includes('⚠️') || state.toastText.includes('desconectado') || state.toastText.includes('cerró');
+        drawGamePixelBtn(state.toastText, 16, 362, 668, 26, isAlertL ? '#f87171' : '#facc15', isAlertL ? 'rgba(127, 29, 29, 0.90)' : 'rgba(6, 30, 20, 0.90)', isAlertL ? '#fecaca' : '#fde047');
+      } else if (state.statusMsg && state.statusUntil > 0 && now < state.statusUntil) {
         const remRatio = clamp((state.statusUntil - now) / 350, 0, 1);
         octx.save();
         octx.globalAlpha = remRatio;
@@ -12287,10 +12914,12 @@
   function notifyQuickExit() {
     if (state.mode !== 'online' || !state.roomCode) return;
     if (state.netKind === 'p2p') {
-      if (state.role === 'host') deleteFirebaseRoom(state.roomCode);
+      const hasSurvivors = (state.activeAutoCup && state.activeAutoCup.isP2PCup && state.activeAutoCup.players.filter((p) => p.pid !== 'host').length > 0) || state.roomPlayers.filter((p) => p.id !== state.myPeerId).length > 0;
+      if (state.role === 'host' && !hasSurvivors) deleteFirebaseRoom(state.roomCode);
       cleanupP2P();
     } else if (state.ws && state.ws.readyState === 1) {
       try {
+        if (state.activeAutoCup) state.ws.send(JSON.stringify({ type: 'leave_auto_tournament', tid: state.activeAutoCup.tid }));
         state.ws.send(JSON.stringify({ type: state.role === 'host' ? 'delete_room' : 'leave_room', code: state.roomCode }));
       } catch (_) { }
     }

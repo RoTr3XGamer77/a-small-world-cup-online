@@ -350,20 +350,42 @@ function cleanupClient(socket) {
     return;
   }
 
+  // Tournament match sub-rooms resolve through leaveAutoTournamentOnDisconnect (forfeit win -> return to TORNEO), never normal room kick
+  if (room.autoTid && autoTournaments.has(room.autoTid)) {
+    if (room.host === socket) room.host = null;
+    else if (socket._peerId) room.guests.delete(socket._peerId);
+    socket._roomCode = null;
+    socket._role = null;
+    socket._peerId = null;
+    socket._inMatch = false;
+    return;
+  }
+
   if (room.host === socket) {
+    const oldHostKey = socket._peerId || 'host';
+    const oldHostInfo = room.players.get(oldHostKey) || room.players.get('host');
+    const oldHostName = (oldHostInfo && oldHostInfo.name) || room.hostName || socket._playerName || 'Anfitrión';
     const remainingGuests = Array.from(room.guests.entries()).filter(([, g]) => g && !g.destroyed && g.writable);
-    if (remainingGuests.length > 0 && !room.inMatch) {
-      // Promote first remaining guest to Host so lobby stays alive until last player leaves
+    const maxCap = getMaxPlayers(room);
+    if (remainingGuests.length > 0 && (!room.inMatch || (remainingGuests.length === 1 && maxCap <= 2))) {
+      // Waiting room OR 1v1 mid-match: keep the SAME room alive, promote surviving guest to Host on Team 0 Slot 0!
+      const wasInMatch = !!room.inMatch;
       const [newHostId, newHostSock] = remainingGuests[0];
       room.guests.delete(newHostId);
+      room.players.delete(oldHostKey);
       room.players.delete('host');
       const promotedInfo = room.players.get(newHostId);
       room.players.delete(newHostId);
       const newHostName = (promotedInfo && promotedInfo.name) || newHostSock._playerName || 'Host';
       room.host = newHostSock;
       room.hostName = newHostName;
+      room.inMatch = false;
+      room.expiresAt = Date.now() + ROOM_TTL_MS;
+      room.lastVars = null;
+      room.lastSnapshotO = null;
       newHostSock._role = 'host';
       newHostSock._peerId = 'host';
+      newHostSock._inMatch = false;
       room.players.set('host', {
         id: 'host',
         name: newHostName,
@@ -372,12 +394,86 @@ function cleanupClient(socket) {
         look: (promotedInfo && promotedInfo.look) || null,
         isHost: true
       });
-      sendWs(newHostSock, { type: 'promoted_host', code, hostName: newHostName, cfg: room.cfg, players: getPlayersRoster(room) });
-      broadcastToRoom(room, { type: 'room_players', players: getPlayersRoster(room), cfg: room.cfg }, newHostSock);
+      for (const [, g] of remainingGuests) {
+        if (g !== newHostSock) g._inMatch = false;
+      }
+      const roster = getPlayersRoster(room);
+      sendWs(newHostSock, {
+        type: 'promoted_host',
+        code,
+        leftName: oldHostName,
+        hostName: newHostName,
+        inMatch: false,
+        returnedFrom1v1: wasInMatch,
+        myTeam: 0,
+        mySlot: 0,
+        peerId: 'host',
+        cfg: room.cfg,
+        players: roster
+      });
+      broadcastToRoom(room, { type: 'host_migrated', code, leftName: oldHostName, hostName: newHostName, inMatch: false, cfg: room.cfg, players: roster }, newHostSock);
+      broadcastToRoom(room, { type: 'room_players', players: roster, cfg: room.cfg }, newHostSock);
+      if (wasInMatch && room.spectators) {
+        for (const sp of room.spectators) {
+          if (sp && !sp.destroyed && sp.writable) {
+            sp._spectatingCode = null;
+            sendWs(sp, { type: 'spectate_ended', reason: `${oldHostName} se desconectó (1v1).` });
+          }
+        }
+        room.spectators.clear();
+      }
+      broadcastRoomsList();
+    } else if (remainingGuests.length > 0 && room.inMatch) {
+      // Multi-player mid-match: keep match LIVE! CPU replaces departed Host's old slot, first remaining guest becomes Host keeping their own (team, slot) & live snapshot!
+      const [newHostId, newHostSock] = remainingGuests[0];
+      room.guests.delete(newHostId);
+      room.players.delete(oldHostKey);
+      if (oldHostKey !== 'host') room.players.delete('host');
+      const promotedInfo = room.players.get(newHostId);
+      const newHostName = (promotedInfo && promotedInfo.name) || newHostSock._playerName || 'Host';
+      const keepTeam = promotedInfo ? promotedInfo.team : 1;
+      const keepSlot = promotedInfo ? promotedInfo.slot : 0;
+      if (promotedInfo) {
+        promotedInfo.isHost = true;
+      } else {
+        room.players.set(newHostId, { id: newHostId, name: newHostName, team: keepTeam, slot: keepSlot, look: null, isHost: true });
+      }
+      room.host = newHostSock;
+      room.hostName = newHostName;
+      room.expiresAt = Date.now() + ROOM_TTL_MS;
+      newHostSock._role = 'host';
+      newHostSock._peerId = newHostId;
+      const roster = getPlayersRoster(room);
+      const liveSnap = (room.lastSnapshotO || room.lastVars)
+        ? { l: 'partita', c: room.lastCfg || null, v: room.lastVars || null, o: room.lastSnapshotO || null }
+        : null;
+      sendWs(newHostSock, {
+        type: 'promoted_host',
+        code,
+        leftName: oldHostName,
+        hostName: newHostName,
+        inMatch: true,
+        myTeam: keepTeam,
+        mySlot: keepSlot,
+        peerId: newHostId,
+        cfg: room.cfg,
+        players: roster,
+        snapshot: liveSnap
+      });
+      broadcastToRoom(room, {
+        type: 'host_migrated',
+        code,
+        leftName: oldHostName,
+        hostName: newHostName,
+        inMatch: true,
+        cfg: room.cfg,
+        players: roster
+      }, newHostSock);
+      broadcastToRoom(room, { type: 'room_players', players: roster, cfg: room.cfg }, newHostSock);
       broadcastRoomsList();
     } else {
       for (const [, g] of remainingGuests) {
-        sendWs(g, { type: 'peer_left', role: 'host', name: room.hostName || 'Anfitrión', inMatch: !!room.inMatch });
+        sendWs(g, { type: 'peer_left', role: 'host', name: oldHostName, inMatch: !!room.inMatch });
         g._roomCode = null;
         g._role = null;
         g._peerId = null;
@@ -436,17 +532,25 @@ function handleMessage(socket, rawText) {
   if (rawText.charCodeAt(0) === 123 && socket._roomCode) {
     if (rawText.startsWith('{"type":"state"')) {
       const room = rooms.get(socket._roomCode);
-      if (room && room.host === socket && (room.guests.size > 0 || (room.spectators && room.spectators.size > 0))) {
-        const frame = encodeWsFrame(rawText);
-        for (const g of room.guests.values()) {
-          if (g && !g.destroyed && g.writable) {
-            try { g.write(frame); } catch (_) {}
+      if (room && room.host === socket) {
+        try {
+          const parsed = JSON.parse(rawText);
+          if (parsed.c) room.lastCfg = parsed.c;
+          if (parsed.v) room.lastVars = Object.assign(room.lastVars || {}, parsed.v);
+          if (parsed.o) room.lastSnapshotO = parsed.o;
+        } catch (_) {}
+        if (room.guests.size > 0 || (room.spectators && room.spectators.size > 0)) {
+          const frame = encodeWsFrame(rawText);
+          for (const g of room.guests.values()) {
+            if (g && !g.destroyed && g.writable) {
+              try { g.write(frame); } catch (_) {}
+            }
           }
-        }
-        if (room.spectators && room.spectators.size > 0) {
-          for (const sp of room.spectators) {
-            if (sp && !sp.destroyed && sp.writable) {
-              try { sp.write(frame); } catch (_) {}
+          if (room.spectators && room.spectators.size > 0) {
+            for (const sp of room.spectators) {
+              if (sp && !sp.destroyed && sp.writable) {
+                try { sp.write(frame); } catch (_) {}
+              }
             }
           }
         }
@@ -1068,6 +1172,7 @@ const server = http.createServer((req, res) => {
 // --- WebSocket Upgrade Handler ---
 server.on('upgrade', (req, socket) => {
   socket.setNoDelay(true);
+  try { socket.setKeepAlive(true, 10000); } catch (_) {}
   const key = req.headers['sec-websocket-key'];
   if (!key) {
     socket.destroy();
@@ -1123,8 +1228,8 @@ server.on('upgrade', (req, socket) => {
       buffer = buffer.subarray(offset + payloadLen);
 
       if (opcode === 0x8) {
-        cleanupClient(socket);
         leaveAutoTournamentOnDisconnect(socket, true);
+        cleanupClient(socket);
         socket.end();
         return;
       } else if (opcode === 0x9) {
@@ -1135,8 +1240,14 @@ server.on('upgrade', (req, socket) => {
     }
   });
 
-  socket.on('close', () => { allClients.delete(socket); cleanupClient(socket); leaveAutoTournamentOnDisconnect(socket, true); });
-  socket.on('error', () => { allClients.delete(socket); cleanupClient(socket); leaveAutoTournamentOnDisconnect(socket, true); });
+  const onTcpDrop = () => {
+    allClients.delete(socket);
+    leaveAutoTournamentOnDisconnect(socket, true);
+    cleanupClient(socket);
+  };
+  socket.on('end', () => { onTcpDrop(); try { socket.destroy(); } catch (_) {} });
+  socket.on('close', onTcpDrop);
+  socket.on('error', onTcpDrop);
 });
 
 // =========================================================================
@@ -1323,7 +1434,8 @@ function serializeAutoTournamentState(cup) {
       isCpuOnly: !!m.isCpuOnly
     })),
     eliminated: cup.eliminated.slice(-16),
-    champion: cup.champion || ''
+    champion: cup.champion || '',
+    lastNotice: cup.lastNotice || null
   };
 }
 
@@ -1380,14 +1492,27 @@ function leaveAutoTournamentOnDisconnect(socket, shouldBroadcast) {
   if (!tid || !pid) return;
   const cup = autoTournaments.get(tid);
   if (!cup) return;
+  const leaver = cup.players.get(pid);
+  const leftName = (leaver && leaver.name) || socket._playerName || 'Jugador';
+  const wasOwner = Boolean(leaver && leaver.isOwner);
   cup.players.delete(pid);
   cup.votes.delete(pid);
+  if (wasOwner && cup.players.size > 0) {
+    const nextOwner = Array.from(cup.players.values()).find((p) => !p.isBot) || Array.from(cup.players.values())[0];
+    if (nextOwner) {
+      nextOwner.isOwner = true;
+      cup.ownerName = nextOwner.name;
+      cup.lastNotice = { text: `⚠️ ${leftName} salió · ${nextOwner.name} es nuevo anfitrión`, at: Date.now() };
+    }
+  } else if (cup.players.size > 0) {
+    cup.lastNotice = { text: `⚠️ ${leftName} salió del torneo`, at: Date.now() };
+  }
   if (cup.status === 'playing') {
     for (const m of cup.bracket) {
       if (m.status === 'playing' && (m.a.pid === pid || m.b.pid === pid)) {
         const s0 = m.a.pid === pid ? 0 : 1;
         const s1 = m.b.pid === pid ? 0 : 1;
-        resolveAutoTournamentMatch(cup, m.id, s0, s1, [{ r: 1, s0, s1 }], null);
+        resolveAutoTournamentMatch(cup, m.id, s0, s1, [{ r: 1, s0, s1 }], null, leftName);
       }
     }
   }
@@ -1705,7 +1830,7 @@ function launchAutoTournamentFromVoting(cup) {
   buildAutoRoundMatches(cup, slots, dyn.phase, dyn.title);
 }
 
-function resolveAutoTournamentMatch(cup, matchId, s0, s1, rs, reporterSocket) {
+function resolveAutoTournamentMatch(cup, matchId, s0, s1, rs, reporterSocket, forfeitByName) {
   const m = cup.bracket.find((x) => x.id === matchId);
   if (!m || m.status === 'done') return;
   const isGrp = cup.phase === 'groups' && typeof m.grpIdx === 'number' && cup.groups[m.grpIdx];
@@ -1731,6 +1856,7 @@ function resolveAutoTournamentMatch(cup, matchId, s0, s1, rs, reporterSocket) {
   if (m.roomCode && rooms.has(m.roomCode)) {
     const r = rooms.get(m.roomCode);
     const participants = [r.host, ...Array.from(r.guests.values()), ...(r.spectators ? Array.from(r.spectators) : [])];
+    const doneReason = forfeitByName ? `⚠️ ${forfeitByName} salió · Ganaste por abandono` : '';
     for (const sock of participants) {
       if (sock && !sock.destroyed && sock.writable) {
         sock._roomCode = null;
@@ -1738,7 +1864,7 @@ function resolveAutoTournamentMatch(cup, matchId, s0, s1, rs, reporterSocket) {
         sock._peerId = null;
         sock._spectatingCode = null;
         sock._inMatch = false;
-        sendWs(sock, { type: 'auto_match_finished', tid: cup.tid, matchId: m.id, winnerName: m.winner.name });
+        sendWs(sock, { type: 'auto_match_finished', tid: cup.tid, matchId: m.id, winnerName: m.winner.name, reason: doneReason });
       }
     }
     rooms.delete(m.roomCode);
