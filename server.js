@@ -877,8 +877,15 @@ function handleMessage(socket, rawText) {
     }
 
     case 'create_auto_tournament': {
+      const validTn = ['grp_4', 'grp_8', 'ko_4', 'ko_6', 'ko_8', 'ko_16', 'ko_32'];
+      const tn = validTn.includes(msg.tn) ? msg.tn : null;
       const sizeOpts = [4, 6, 8, 16, 32];
-      const targetSize = sizeOpts.includes(Number(msg.size)) ? Number(msg.size) : 8;
+      let targetSize = sizeOpts.includes(Number(msg.size)) ? Number(msg.size) : 8;
+      if (tn === 'grp_8' || tn === 'ko_32') targetSize = 32;
+      else if (tn === 'grp_4' || tn === 'ko_16') targetSize = 16;
+      else if (tn === 'ko_8') targetSize = 8;
+      else if (tn === 'ko_6') targetSize = 6;
+      else if (tn === 'ko_4') targetSize = 4;
       const rounds = Math.max(1, Math.min(2, Number(msg.rounds) || 1));
       const p1 = Math.max(1, Math.min(5, Number(msg.p1) || 1));
       const p2 = p1;
@@ -891,6 +898,7 @@ function handleMessage(socket, rawText) {
         isGameHosted: false,
         isPublic: msg.isPublic !== false,
         targetSize,
+        tn: tn || `ko_${targetSize}`,
         rounds,
         rg: typeof msg.rg === 'string' ? msg.rg : 'global',
         me: typeof msg.me === 'string' ? msg.me : 't90',
@@ -900,6 +908,49 @@ function handleMessage(socket, rawText) {
       });
       autoTournaments.set(tid, cup);
       addPlayerToAutoTournament(cup, socket, playerName, msg.look || null, true, Boolean(msg.isBot));
+      broadcastAutoTournamentsList();
+      break;
+    }
+
+    case 'convert_room_to_cup': {
+      const code = socket._roomCode;
+      const room = code && rooms.get(code);
+      if (!room || room.host !== socket) break;
+      const cfg = normalizeCfg(msg.cfg || room.cfg);
+      const tn = (cfg.tn && cfg.tn !== 'off') ? cfg.tn : 'ko_8';
+      const targetSize = tn === 'grp_8' || tn === 'ko_32' ? 32 : (tn === 'grp_4' || tn === 'ko_16' ? 16 : (tn === 'ko_4' ? 4 : (tn === 'ko_6' ? 6 : 8)));
+      const tid = 'FC' + code;
+      const members = [];
+      for (const [pid, pInfo] of room.players.entries()) {
+        const sk = pid === 'host' ? room.host : room.guests.get(pid);
+        if (sk && !sk.destroyed && sk.writable) {
+          members.push({ sock: sk, name: pInfo.name || 'Jugador', look: pInfo.look || null, isHost: pid === 'host' });
+        }
+      }
+      rooms.delete(code);
+      for (const m of members) {
+        m.sock._roomCode = null; m.sock._role = null; m.sock._peerId = null; m.sock._inMatch = false;
+      }
+      const cup = createAutoTournamentRecord({
+        tid, code,
+        title: `COPA ${String(room.hostName || 'SALA').slice(0, 8)}`.toUpperCase(),
+        isGameHosted: false,
+        isPublic: room.isPublic,
+        targetSize,
+        tn,
+        rounds: Math.max(1, Math.min(2, cfg.rd || 1)),
+        rg: cfg.rg || 'global',
+        me: cfg.me || 't90',
+        p1: cfg.p1 || 1,
+        p2: cfg.p2 || 1,
+        ownerName: room.hostName || 'Anfitrión'
+      });
+      autoTournaments.set(tid, cup);
+      for (const m of members) {
+        addPlayerToAutoTournament(cup, m.sock, m.name, m.look, m.isHost, false);
+      }
+      launchAutoTournamentFromVoting(cup);
+      broadcastRoomsList();
       broadcastAutoTournamentsList();
       break;
     }
@@ -1110,6 +1161,7 @@ function createAutoTournamentRecord(opts) {
     isPublic: opts.isPublic !== false,
     ownerName: opts.ownerName || 'JUEGO',
     targetSize: opts.targetSize || 0, // 0 = dynamic based on online players!
+    tn: opts.tn || 'ko_8',
     rounds: Math.max(1, Math.min(2, Number(opts.rounds) || 1)),
     rg: opts.rg || 'global',
     me: opts.me || 't90',
@@ -1122,9 +1174,11 @@ function createAutoTournamentRecord(opts) {
     championAt: 0,
     players: new Map(), // pid -> { pid, name, look, socket, club, alive, isOwner }
     votes: new Map(), // pid -> meId
-    phase: 'lobby', // 'qf' | 'sf' | 'final' | 'r16' | 'r32' | 'playin'
+    phase: 'lobby', // 'groups' | 'qf' | 'sf' | 'final' | 'r16' | 'r32' | 'playin'
     phaseTitle: 'SALA DE TORNEO',
-    bracket: [], // [{ id, a, b, sa, sb, rs, winner, status, roomCode, isCpuOnly }]
+    groups: [],
+    matchday: 0,
+    bracket: [], // [{ id, a, b, sa, sb, rs, winner, status, roomCode, isCpuOnly, grpIdx }]
     byes: [],
     eliminated: [],
     champion: ''
@@ -1173,7 +1227,9 @@ function resetStandingGameCup(cup) {
   autoTournaments.set(cup.tid, fresh);
 }
 
-function computeDynamicPhaseLabel(humanCount, targetSize) {
+function computeDynamicPhaseLabel(humanCount, targetSize, tn) {
+  if (tn === 'grp_8') return { size: 32, phase: 'groups', title: 'GRUPOS (32 EQ · A-H)' };
+  if (tn === 'grp_4') return { size: 16, phase: 'groups', title: 'GRUPOS (16 EQ · A-D)' };
   const sz = targetSize > 0
     ? targetSize
     : (humanCount <= 4 ? 4 : (humanCount <= 8 ? 8 : (humanCount <= 16 ? 16 : 32)));
@@ -1190,7 +1246,7 @@ function getAutoTournamentsList(forSocket) {
   for (const cup of autoTournaments.values()) {
     const isMember = forSocket && forSocket._autoTid === cup.tid;
     if (!cup.isPublic && !isMember) continue;
-    const dyn = computeDynamicPhaseLabel(cup.players.size, cup.targetSize);
+    const dyn = computeDynamicPhaseLabel(cup.players.size, cup.targetSize, cup.tn);
     list.push({
       tid: cup.tid,
       code: cup.code,
@@ -1214,7 +1270,7 @@ function getAutoTournamentsList(forSocket) {
 
 function serializeAutoTournamentState(cup) {
   const now = Date.now();
-  const dyn = computeDynamicPhaseLabel(cup.players.size, cup.targetSize);
+  const dyn = computeDynamicPhaseLabel(cup.players.size, cup.targetSize, cup.tn);
   const voteCounts = {};
   for (const v of cup.votes.values()) voteCounts[v] = (voteCounts[v] || 0) + 1;
   return {
@@ -1228,6 +1284,12 @@ function serializeAutoTournamentState(cup) {
     phase: cup.status === 'lobby' || cup.status === 'voting' ? dyn.phase : cup.phase,
     phaseTitle: cup.status === 'lobby' || cup.status === 'voting' ? dyn.title : cup.phaseTitle,
     targetSize: cup.targetSize || dyn.size,
+    tn: cup.tn || 'ko_8',
+    matchday: cup.matchday || 0,
+    groups: (cup.groups || []).map((g) => ({
+      letter: g.letter,
+      rows: g.rows.map((r) => ({ name: r.name, pid: r.pid || null, pj: r.pj, pg: r.pg, pe: r.pe, pp: r.pp, gf: r.gf, gc: r.gc, pts: r.pts }))
+    })),
     rounds: cup.rounds,
     me: cup.me,
     p1: cup.p1,
@@ -1519,6 +1581,49 @@ function getLateClashBracketOrder(size) {
   return order.filter((idx) => idx < size);
 }
 
+function buildAutoGroupMatchday(cup) {
+  cup.phase = 'groups';
+  cup.phaseTitle = `FASE DE GRUPOS · JORNADA ${cup.matchday} DE 3`;
+  cup.bracket = [];
+  cup.byes = [];
+  const schedules = [[[0, 1], [2, 3]], [[0, 2], [1, 3]], [[0, 3], [1, 2]]];
+  const sch = schedules[(cup.matchday - 1) % 3] || schedules[0];
+  for (let gi = 0; gi < cup.groups.length; gi++) {
+    const g = cup.groups[gi];
+    for (let mi = 0; mi < sch.length; mi++) {
+      const a = g.rows[sch[mi][0]];
+      const b = g.rows[sch[mi][1]];
+      if (!a || !b) continue;
+      const mId = `g${gi}_j${cup.matchday}_${mi}`;
+      const isCpuOnly = !a.isHuman && !b.isHuman;
+      if (isCpuOnly) {
+        const s0 = Math.floor(Math.random() * 4);
+        const s1 = Math.floor(Math.random() * 4);
+        applyServerGroupResult(g.rows, sch[mi][0], sch[mi][1], s0, s1);
+        cup.bracket.push({ id: mId, grpIdx: gi, idxA: sch[mi][0], idxB: sch[mi][1], a, b, sa: s0, sb: s1, rs: [{ r: 1, s0, s1 }], winner: s0 >= s1 ? a : b, status: 'done', roomCode: null, isCpuOnly: true });
+      } else {
+        const m = { id: mId, grpIdx: gi, idxA: sch[mi][0], idxB: sch[mi][1], a, b, sa: null, sb: null, rs: [], winner: null, status: 'playing', roomCode: null, isCpuOnly: false };
+        cup.bracket.push(m);
+        spawnAutoMatchSubRoom(cup, m);
+      }
+    }
+  }
+  cup.status = 'playing';
+  broadcastAutoTournamentState(cup);
+  checkAutoTournamentPhaseComplete(cup);
+}
+
+function applyServerGroupResult(rows, idxA, idxB, sa, sb) {
+  const a = rows[idxA], b = rows[idxB];
+  if (!a || !b) return;
+  a.pj++; b.pj++;
+  a.gf += sa; a.gc += sb;
+  b.gf += sb; b.gc += sa;
+  if (sa > sb) { a.pg++; a.pts += 3; b.pp++; }
+  else if (sb > sa) { b.pg++; b.pts += 3; a.pp++; }
+  else { a.pe++; b.pe++; a.pts += 1; b.pts += 1; }
+}
+
 function launchAutoTournamentFromVoting(cup) {
   // Tally 6s votes for matchEnd rule
   if (cup.votes.size > 0) {
@@ -1542,7 +1647,7 @@ function launchAutoTournamentFromVoting(cup) {
     const t = humans[i]; humans[i] = humans[j]; humans[j] = t;
   }
 
-  const dyn = computeDynamicPhaseLabel(humans.length, cup.targetSize);
+  const dyn = computeDynamicPhaseLabel(humans.length, cup.targetSize, cup.tn);
   const usedNations = new Set(humans.map((h) => h.club));
   const cpuNations = AUTO_CUP_NATIONS.filter((n) => !usedNations.has(n));
   const cpus = [];
@@ -1557,6 +1662,37 @@ function launchAutoTournamentFromVoting(cup) {
     const t = cpus[i]; cpus[i] = cpus[j]; cpus[j] = t;
   }
 
+  cup.eliminated = [];
+  cup.champion = '';
+
+  if (dyn.phase === 'groups') {
+    const numG = dyn.size === 32 ? 8 : 4;
+    cup.groups = [];
+    for (let g = 0; g < numG; g++) {
+      cup.groups.push({ letter: String.fromCharCode(65 + g), rows: [null, null, null, null] });
+    }
+    // Distribute humans across distinct groups on opposite bracket halves first (e.g. A vs B so A1 & B1 clash ONLY in Final!)
+    let hi = 0;
+    for (let r = 0; r < 4 && hi < humans.length; r++) {
+      for (let g = 0; g < numG && hi < humans.length; g++) {
+        cup.groups[g].rows[r] = Object.assign({ pj: 0, pg: 0, pe: 0, pp: 0, gf: 0, gc: 0, pts: 0 }, humans[hi++]);
+      }
+    }
+    let ci = 0;
+    for (let g = 0; g < numG; g++) {
+      for (let r = 0; r < 4; r++) {
+        if (!cup.groups[g].rows[r]) {
+          cup.groups[g].rows[r] = Object.assign({ pj: 0, pg: 0, pe: 0, pp: 0, gf: 0, gc: 0, pts: 0 }, cpus[ci++]);
+        }
+      }
+    }
+    cup.matchday = 1;
+    buildAutoGroupMatchday(cup);
+    return;
+  }
+
+  cup.groups = [];
+  cup.matchday = 0;
   const slots = new Array(dyn.size).fill(null);
   const spread = getLateClashBracketOrder(dyn.size);
   for (let i = 0; i < humans.length && i < spread.length; i++) {
@@ -1566,15 +1702,14 @@ function launchAutoTournamentFromVoting(cup) {
   for (let i = 0; i < dyn.size; i++) {
     if (!slots[i]) slots[i] = cpus[ci++];
   }
-  cup.eliminated = [];
-  cup.champion = '';
   buildAutoRoundMatches(cup, slots, dyn.phase, dyn.title);
 }
 
 function resolveAutoTournamentMatch(cup, matchId, s0, s1, rs, reporterSocket) {
   const m = cup.bracket.find((x) => x.id === matchId);
   if (!m || m.status === 'done') return;
-  const finalS0 = s0 === s1 ? s0 + 1 : s0;
+  const isGrp = cup.phase === 'groups' && typeof m.grpIdx === 'number' && cup.groups[m.grpIdx];
+  const finalS0 = (!isGrp && s0 === s1) ? s0 + 1 : s0;
   const finalS1 = s1;
   m.sa = finalS0;
   m.sb = finalS1;
@@ -1583,10 +1718,14 @@ function resolveAutoTournamentMatch(cup, matchId, s0, s1, rs, reporterSocket) {
   const loser = m.winner === m.a ? m.b : m.a;
   m.status = 'done';
 
-  if (loser && loser.pid && cup.players.has(loser.pid)) {
-    cup.players.get(loser.pid).alive = false;
+  if (isGrp) {
+    applyServerGroupResult(cup.groups[m.grpIdx].rows, m.idxA, m.idxB, finalS0, finalS1);
+  } else {
+    if (loser && loser.pid && cup.players.has(loser.pid)) {
+      cup.players.get(loser.pid).alive = false;
+    }
+    cup.eliminated.push({ name: loser.name, flag: loser.club, phase: cup.phaseTitle });
   }
-  cup.eliminated.push({ name: loser.name, flag: loser.club, phase: cup.phaseTitle });
 
   // Clean up match sub-room cleanly and pull players back to tournament waiting hub!
   if (m.roomCode && rooms.has(m.roomCode)) {
@@ -1614,6 +1753,13 @@ function checkAutoTournamentPhaseComplete(cup) {
   if (cup.status !== 'playing') return;
   if (cup.bracket.some((m) => m.status !== 'done')) return;
 
+  if (cup.phase === 'groups') {
+    cup.status = 'between';
+    cup.betweenEndsAt = Date.now() + 4500;
+    broadcastAutoTournamentState(cup);
+    return;
+  }
+
   const winners = [...(cup.byes || []), ...cup.bracket.map((m) => m.winner).filter(Boolean)];
   if (winners.length <= 1) {
     cup.status = 'champion';
@@ -1638,6 +1784,39 @@ setInterval(() => {
       launchAutoTournamentFromVoting(cup);
       broadcastAutoTournamentsList();
     } else if (cup.status === 'between' && now >= cup.betweenEndsAt) {
+      if (cup.phase === 'groups') {
+        if (cup.matchday < 3) {
+          cup.matchday++;
+          buildAutoGroupMatchday(cup);
+        } else {
+          // Cross-seed group qualifiers so Group A winner (Top Half) vs Group B winner (Bottom Half) NEVER clash before Final!
+          const firsts = [], seconds = [];
+          const qualIds = new Set();
+          for (let g = 0; g < cup.groups.length; g++) {
+            const sorted = cup.groups[g].rows.slice().sort((x, y) => (y.pts - x.pts) || ((y.gf - y.gc) - (x.gf - x.gc)) || (y.gf - x.gf));
+            cup.groups[g].rows = sorted;
+            firsts.push(sorted[0]);
+            seconds.push(sorted[1]);
+            qualIds.add(sorted[0].pid || sorted[0].name);
+            qualIds.add(sorted[1].pid || sorted[1].name);
+            for (let er = 2; er < sorted.length; er++) {
+              const out = sorted[er];
+              if (out.pid && cup.players.has(out.pid)) cup.players.get(out.pid).alive = false;
+              cup.eliminated.push({ name: out.name, flag: out.club, phase: `GRP ${cup.groups[g].letter}` });
+            }
+          }
+          const topHalf = [], botHalf = [];
+          for (let g = 0; g < cup.groups.length; g += 2) {
+            topHalf.push(firsts[g], seconds[g + 1] || seconds[g]);
+            botHalf.push(firsts[g + 1] || firsts[g], seconds[g]);
+          }
+          const nextKo = topHalf.concat(botHalf);
+          const nextPhase = nextKo.length > 8 ? 'r16' : 'qf';
+          const nextTitle = nextKo.length > 8 ? 'OCTAVOS DE FINAL' : 'CUARTOS DE FINAL';
+          buildAutoRoundMatches(cup, nextKo, nextPhase, nextTitle);
+        }
+        continue;
+      }
       const byeList = cup.byes || [];
       const bWinners = cup.bracket.map((m) => m.winner).filter(Boolean);
       // For 6-team playin -> Semis: keep the 2 top seeds on opposite semifinal halves so humans only clash in the Final!
