@@ -1572,6 +1572,7 @@
     state.creatingRoomConfig = (tabName === 'partido');
     state.roomSettingsOpen = false;
     state.hubTab = (tabName === 'torneo' || tabName === 'perfil') ? tabName : 'sala';
+    if (typeof autoAssignLocalWifiHost === 'function') autoAssignLocalWifiHost(false);
     connectWs(() => {
       if (state.netKind === 'ws') sendNet({ type: 'list_auto_tournaments' });
     });
@@ -1937,13 +1938,74 @@
     const h = (state.customWsHost || '').trim();
     if (h) {
       if (/^wss?:\/\//i.test(h)) return h;
-      const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
+      const isLocalLoop = /^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(h);
+      const proto = (location.protocol === 'https:' && !isLocalLoop) ? 'wss://' : 'ws://';
       const hostPort = h.includes(':') ? h : `${h}:8080`;
       return `${proto}${hostPort}/ws`;
+    }
+    if (location.hostname.endsWith('github.io')) {
+      return 'ws://127.0.0.1:8080/ws';
     }
     const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
     return `${proto}${location.host || 'localhost:8080'}/ws`;
   }
+
+  let _lanAutoTimer = 0;
+  function autoAssignLocalWifiHost(forceRefresh) {
+    const now = Date.now();
+    if (!forceRefresh && now - _lanAutoTimer < 4000 && state.customWsHost) return;
+    _lanAutoTimer = now;
+    if (!location.hostname.endsWith('github.io') && location.host) {
+      const cleanLocal = location.host;
+      if (/^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(cleanLocal)) {
+        fetch('/api/info', { cache: 'no-store' })
+          .then((r) => r.ok ? r.json() : null)
+          .then((d) => {
+            if (d && d.lanHost) {
+              state.customWsHost = d.lanHost;
+              state.lanUrl = d.lanUrl || (`http://${d.lanHost}`);
+              saveSettings();
+            }
+          }).catch(() => {});
+      } else if (!state.customWsHost || forceRefresh) {
+        state.customWsHost = cleanLocal;
+        saveSettings();
+      }
+    }
+    if (FIREBASE_RTDB_URL) {
+      fetch(`${FIREBASE_RTDB_URL}/lan_hub.json?_=${now}`, { cache: 'no-store' })
+        .then((r) => r.json())
+        .then((d) => {
+          if (d && d.host && d.updatedAt && (Date.now() - d.updatedAt) < 180000) {
+            const cur = (state.customWsHost || '').trim();
+            if (!cur || forceRefresh || /^\d+\.\d+\.\d+\.\d+:\d+$/.test(cur)) {
+              state.customWsHost = d.host;
+              state.lanUrl = `http://${d.host}`;
+              saveSettings();
+            }
+          }
+        }).catch(() => {});
+    }
+    // Secondary zero-server WebRTC ICE host probe for subnet hint
+    if (!state.customWsHost && typeof window.RTCPeerConnection === 'function') {
+      try {
+        const pc = new window.RTCPeerConnection({ iceServers: [] });
+        pc.createDataChannel('lan');
+        pc.onicecandidate = (ev) => {
+          if (!ev || !ev.candidate || !ev.candidate.candidate) return;
+          const m = ev.candidate.candidate.match(/(192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+)/);
+          if (m && m[1] && !state.customWsHost) {
+            state.customWsHost = `${m[1]}:8080`;
+            saveSettings();
+            try { pc.close(); } catch (_) {}
+          }
+        };
+        pc.createOffer().then((o) => pc.setLocalDescription(o)).catch(() => {});
+        setTimeout(() => { try { pc.close(); } catch (_) {} }, 1500);
+      } catch (_) {}
+    }
+  }
+  setTimeout(() => autoAssignLocalWifiHost(false), 300);
 
   function cycleNetKind() {
     const order = ['p2p', 'ws', 'bt'];
@@ -1956,12 +2018,14 @@
     if (state.ws) { try { state.ws.close(); } catch (_) { } state.ws = null; }
     saveSettings();
     if (state.netKind === 'bt') {
+      autoAssignLocalWifiHost(false);
       setStatusMsg('modo bluetooth / hotspot listo');
     } else if (state.netKind === 'p2p') {
       setStatusMsg('modo global activo');
       connectWs();
     } else {
-      setStatusMsg('modo local / wifi activo');
+      autoAssignLocalWifiHost(true);
+      setStatusMsg(state.customWsHost ? `wifi auto: ${state.customWsHost}` : 'buscando ip wifi automatica...');
       connectWs();
     }
     refreshLobbyUI();
@@ -2678,10 +2742,15 @@
     // TAB 1: SALAS (Create w/ unfolded match options, Join, Filter Public Rooms, Waiting Room)
     if (state.hubTab === 'sala') {
       if (!state.roomCode) {
-        if (state.joinPendingRoom && pt.y >= 304 && pt.y <= 346 && pt.x >= 24 && pt.x <= 334) {
-          state.joinPendingRoom = null;
-          setStatusMsg('solicitud cancelada', false, 2000);
-          return;
+        if (pt.y >= 304 && pt.y <= 346 && pt.x >= 24 && pt.x <= 334) {
+          if (state.joinPendingRoom) {
+            state.joinPendingRoom = null;
+            setStatusMsg('solicitud cancelada', false, 2000);
+            return;
+          } else if (state.netKind === 'ws' && location.protocol === 'https:' && state.customWsHost && !/^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(state.customWsHost)) {
+            window.location.href = `http://${state.customWsHost}/`;
+            return;
+          }
         }
         if (pt.x >= 24 && pt.x <= 334) {
           if (state.creatingRoomConfig) {
@@ -2915,21 +2984,29 @@
             const col = pt.x < 464 ? 0 : (pt.x < 568 ? 1 : 2);
             const row = pt.y < 204 ? 0 : 1;
             const pick = voteOpts[row * 3 + col];
-            if (pick) sendWs({ type: 'vote_auto_tournament', tid: cup.tid, me: pick });
+            if (pick) {
+              if (cup.isP2PCup) p2pCupCastVote(pick);
+              else sendWs({ type: 'vote_auto_tournament', tid: cup.tid, me: pick });
+            }
             return;
           }
           if (cup.status === 'lobby' && pt.y >= 216 && pt.y <= 262) {
-            sendWs({ type: 'start_auto_vote', tid: cup.tid });
+            if (cup.isP2PCup) p2pCupStartVoting();
+            else sendWs({ type: 'start_auto_vote', tid: cup.tid });
             return;
           }
           if (cup.status === 'playing' && pt.y >= 216 && pt.y <= 262) {
             const liveM = (cup.bracket || []).find((m) => m.status === 'playing' && m.roomCode);
-            if (liveM) sendWs({ type: 'spectate_room', code: liveM.roomCode, autoTid: cup.tid, autoMatchId: liveM.id });
+            if (liveM) spectateRoomByCode(liveM.roomCode, { autoTid: cup.tid, autoMatchId: liveM.id });
             else setStatusMsg('no hay partidos en curso', true, 1600);
             return;
           }
           if (pt.y >= 282 && pt.y <= 326) {
-            sendWs({ type: 'leave_auto_tournament', tid: cup.tid });
+            if (cup.isP2PCup) {
+              leaveOrCloseCurrentRoom(false);
+            } else {
+              sendWs({ type: 'leave_auto_tournament', tid: cup.tid });
+            }
             state.activeAutoCup = null;
             state.activeAutoMatchId = null;
             setStatusMsg('saliste del torneo', false, 2000);
@@ -2942,7 +3019,8 @@
       // Tournament Directory (Left) + Create Friend/Classic Cup (Right)
       if (pt.x >= 22 && pt.x <= 334) {
         if (pt.x >= 232 && pt.y >= 84 && pt.y <= 108) {
-          connectWs(() => sendWs({ type: 'list_auto_tournaments' }));
+          if (state.netKind === 'p2p') fetchFirebaseRooms();
+          else connectWs(() => sendWs({ type: 'list_auto_tournaments' }));
           setStatusMsg('actualizando torneos...', false, 1600);
           return;
         }
@@ -2952,8 +3030,7 @@
           const item = list[idx];
           if (item && item.status === 'lobby') {
             if (state.netKind === 'p2p' && item._fbCode) {
-              state.hubTab = 'sala';
-              joinRoomByCode(item._fbCode);
+              joinRoomByCode(item._fbCode, true);
             } else {
               connectWs(() => sendWs({ type: 'join_auto_tournament', tid: item.tid, playerName: state.playerName, look: getMyLook() }));
             }
@@ -2967,7 +3044,7 @@
             finishInlineEdit();
             const code = (state.joinCodeInput || '').trim().toUpperCase();
             if (code.length < 4) setStatusMsg('ingresa 4 letras del torneo', true);
-            else if (state.netKind === 'p2p') { state.hubTab = 'sala'; joinRoomByCode(code); }
+            else if (state.netKind === 'p2p') joinRoomByCode(code, true);
             else connectWs(() => sendWs({ type: 'join_auto_tournament', code, playerName: state.playerName, look: getMyLook() }));
           }
           return;
@@ -3013,9 +3090,7 @@
           if (state.netKind === 'p2p') {
             state.p2pCupSize = state.friendCupSize;
             state.isPublicRoom = state.friendCupPublic;
-            state.hubTab = 'sala';
-            startP2PHost();
-            setStatusMsg(`copa ${state.friendCupSize} jug publicada`);
+            startP2PCupHost();
             return;
           }
           connectWs(() => sendWs({
@@ -3842,7 +3917,9 @@
     ));
     if (state.netKind === 'p2p') {
       if (state.role === 'host') {
-        for (const conn of state.p2pConns.values()) {
+        const cupScopedSnap = isStateSnap && Boolean(state.activeAutoCup && state.activeAutoCup.isP2PCup);
+        for (const [pid, conn] of state.p2pConns.entries()) {
+          if (cupScopedSnap && !state.p2pPlayers.has(pid)) continue;
           if (conn && conn.open) {
             if (isStateSnap && conn.dataChannel && conn.dataChannel.bufferedAmount > 40960) continue;
             try { conn.send(obj); } catch (_) { }
@@ -3978,24 +4055,21 @@
           for (const k in data) {
             const r = data[k];
             if (!r || !r.code) continue;
-            const ageCreated = now - (r.createdAt || now);
-            const ageSeen = now - (r.lastSeen || r.createdAt || now);
-            if (r.expiresAt && now >= r.expiresAt && (now - r.expiresAt) < 86400000) {
-              deleteFirebaseRoom(r.code);
-              continue;
-            }
-            // Only expire rooms when age is plausible on the same clock (< 24h delta) so device clock skew never wipes active rooms
-            if (ageSeen > 120000 && Math.abs(ageCreated) < 86400000 && ageSeen < 86400000) {
+            // Never let dead/stale rooms from earlier days linger in Firebase
+            if ((r.expiresAt && now >= r.expiresAt) || (r.lastSeen && r.lastSeen < now && (now - r.lastSeen) > 120000) || (!r.lastSeen && r.createdAt && r.createdAt < now && (now - r.createdAt) > 120000) || (!r.lastSeen && !r.createdAt)) {
               deleteFirebaseRoom(r.code);
               continue;
             }
             const cfg = r.cfg || null;
-            const maxPlayers = r.maxPlayers || (cfg ? (cfg.p1 + cfg.p2) : 2);
+            const maxPlayers = r.cupSize || r.maxPlayers || (cfg ? (cfg.p1 + cfg.p2) : 2);
             list.push({
               code: r.code,
               hostName: r.hostName || 'Host',
               cfgLabel: r.cfgLabel || (cfg ? formatPublicCfgLabel(cfg) : '1v1 normal'),
               cfg,
+              isCup: Boolean(r.isCup),
+              cupSize: Number(r.cupSize) || 0,
+              cupStatus: r.cupStatus || '',
               inMatch: Boolean(r.inMatch),
               players: r.players || 1,
               maxPlayers,
@@ -4005,9 +4079,9 @@
           }
         }
         state.publicRooms = list;
-        if (state.netKind === 'p2p' && !state.activeAutoCup) {
+        if (state.netKind === 'p2p' && (!state.activeAutoCup || !state.activeAutoCup.isP2PCup)) {
           state.autoTournaments = list
-            .filter((r) => r.cfg && r.cfg.tn && r.cfg.tn !== 'off')
+            .filter((r) => r.isCup || (r.cfg && r.cfg.tn && r.cfg.tn !== 'off'))
             .map((r) => ({
               tid: 'FB_' + r.code,
               code: r.code,
@@ -4015,9 +4089,9 @@
               isGameHosted: false,
               isPublic: true,
               playersCount: r.players || 1,
-              targetSize: r.maxPlayers || 4,
+              targetSize: r.cupSize || r.maxPlayers || 8,
               phasePreview: r.cfgLabel || 'copa en vivo',
-              status: (r.players || 1) >= (r.maxPlayers || 4) ? 'playing' : 'lobby',
+              status: r.cupStatus || ((r.players || 1) >= (r.maxPlayers || 2) || r.inMatch ? 'playing' : 'lobby'),
               _fbCode: r.code
             }));
         }
@@ -4171,6 +4245,24 @@
           acceptP2PSpectator();
           return;
         }
+        if (data.type === 'cup_join') {
+          if (state.activeAutoCup && state.activeAutoCup.isP2PCup && state.role === 'host') {
+            p2pCupAddPlayer(pid, conn, (data.look && data.look.name) || data.playerName || 'Jugador', data.look || null);
+          }
+          return;
+        }
+        if (data.type === 'vote_auto_tournament') {
+          if (state.activeAutoCup && state.activeAutoCup.isP2PCup && state.role === 'host') {
+            p2pCupRecordVote(pid, data.me);
+          }
+          return;
+        }
+        if (data.type === 'leave_auto_tournament') {
+          if (state.activeAutoCup && state.activeAutoCup.isP2PCup && state.role === 'host') {
+            p2pCupRemovePlayer(pid);
+          }
+          return;
+        }
         if (data.type === 'look' && state.p2pPlayers.has(pid)) {
           const p = state.p2pPlayers.get(pid);
           p.look = data.look;
@@ -4234,12 +4326,13 @@
     peer.on('error', (err) => setStatusMsg('Error P2P: ' + (err.type || err.message), true));
   }
 
-  function startP2PGuest(code) {
+  function startP2PGuest(code, opts) {
     if (typeof window.Peer === 'undefined') {
       return setStatusMsg('cargando recursos globales...', true);
     }
     cleanupP2P();
-    setStatusMsg('conectando a sala ' + code + '...');
+    const isCupJoin = Boolean(opts && opts.cupJoin);
+    setStatusMsg('conectando a ' + (isCupJoin ? 'torneo ' : 'sala ') + code + '...');
     const peer = new window.Peer(PEER_ICE_CFG);
     state.p2pPeer = peer;
     peer.on('open', () => {
@@ -4247,14 +4340,392 @@
       state.p2pConn = conn;
       conn.on('open', () => {
         state.myPeerId = peer.id;
-        setStatusMsg(`conectado a sala ${code}`);
-        sendMyLook();
+        state.roomCode = code;
+        state.role = 'guest';
+        state.mode = 'online';
+        setStatusMsg(`conectado a ${isCupJoin ? 'copa ' : 'sala '}${code}`);
+        if (isCupJoin) {
+          try { conn.send({ type: 'cup_join', playerName: state.playerName, look: getMyLook() }); } catch (_) { }
+        } else {
+          sendMyLook();
+        }
       });
       conn.on('data', (data) => handleWsMessage(data));
       conn.on('close', () => handlePeerDisconnect('host'));
       conn.on('error', () => setStatusMsg('no se pudo conectar a ' + code, true));
     });
-    peer.on('error', () => setStatusMsg('sala ' + code + ' no encontrada', true));
+    peer.on('error', () => setStatusMsg((isCupJoin ? 'torneo ' : 'sala ') + code + ' no encontrado', true));
+  }
+
+  function joinRoomByCode(rawCode, asCup) {
+    const clean = String(rawCode || '').trim().toUpperCase();
+    if (clean.length < 4) {
+      setStatusMsg('ingresa 4 letras', true);
+      return;
+    }
+    const pub = (state.publicRooms || []).find((r) => r && r.code === clean);
+    const cupTarget = Boolean(asCup || (pub && (pub.isCup || (pub.cfg && pub.cfg.tn && pub.cfg.tn !== 'off'))));
+    if (state.netKind === 'p2p') {
+      state.hubTab = cupTarget ? 'torneo' : 'sala';
+      startP2PGuest(clean, { cupJoin: cupTarget });
+    } else if (cupTarget) {
+      connectWs(() => sendWs({ type: 'join_auto_tournament', code: clean, playerName: state.playerName, look: getMyLook() }));
+    } else {
+      state.hubTab = 'sala';
+      connectWs(() => sendWs({ type: 'join_room', code: clean, playerName: state.playerName, look: getMyLook() }));
+    }
+  }
+
+  // --- Full Native P2P Global Auto-Tournament Engine (Zero Server Needed!) ---
+  let _p2pCupTimer = null;
+  function getP2PDynPhase(sz) {
+    if (sz === 32) return { size: 32, phase: 'r32', title: '16AVOS DE FINAL' };
+    if (sz === 16) return { size: 16, phase: 'r16', title: 'OCTAVOS DE FINAL' };
+    if (sz === 8) return { size: 8, phase: 'qf', title: 'CUARTOS DE FINAL' };
+    if (sz === 6) return { size: 6, phase: 'playin', title: 'FASE 6 EQUIPOS' };
+    return { size: 4, phase: 'sf', title: 'SEMIFINALES' };
+  }
+
+  function getP2PLateClashOrder(size) {
+    if (size === 6) return [0, 1, 4, 2, 5, 3];
+    if (size <= 2) return [0, 1];
+    const pow2 = Math.pow(2, Math.ceil(Math.log2(size)));
+    let order = [0, pow2 >> 1];
+    let step = pow2 >> 2;
+    while (step >= 1) {
+      const next = [];
+      for (let i = 0; i < order.length; i++) next.push(order[i]);
+      for (let i = 0; i < order.length; i++) next.push(order[i] + step);
+      order = next;
+      step >>= 1;
+    }
+    return order.filter((idx) => idx < size);
+  }
+
+  function syncP2PCupStateAndFirebase() {
+    const cup = state.activeAutoCup;
+    if (!cup || !cup.isP2PCup || state.role !== 'host') return;
+    const voteCounts = {};
+    for (let i = 0; i < cup.players.length; i++) {
+      const v = cup.players[i].vote;
+      if (v) voteCounts[v] = (voteCounts[v] || 0) + 1;
+    }
+    cup.voteCounts = voteCounts;
+    sendWs({ type: 'auto_tour_state', cup: JSON.parse(JSON.stringify(cup)) });
+    if (state.isPublicRoom && cup.code && FIREBASE_RTDB_URL) {
+      const cfg = getCurrentRulesCfg();
+      const now = Date.now();
+      fetch(`${FIREBASE_RTDB_URL}/rooms/${cup.code}.json`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          code: cup.code,
+          hostName: state.playerName || 'Host',
+          isCup: true,
+          cupSize: cup.targetSize,
+          cupStatus: cup.status,
+          cfg,
+          cfgLabel: `${cup.p1}v${cup.p2} ${cup.targetSize}jug ${cup.rounds}r`,
+          players: cup.players.length,
+          maxPlayers: cup.targetSize,
+          inMatch: cup.status === 'playing',
+          createdAt: cup.createdAt || now,
+          lastSeen: now,
+          expiresAt: now + 30 * 60 * 1000
+        })
+      }).catch(() => { });
+    }
+  }
+
+  function startP2PCupHost() {
+    if (typeof window.Peer === 'undefined') {
+      return setStatusMsg('cargando recursos globales...', true);
+    }
+    if (_p2pCupTimer) { clearInterval(_p2pCupTimer); _p2pCupTimer = null; }
+    cleanupP2P();
+    const code = genP2PCode();
+    const cupSize = [4, 6, 8, 16, 32].includes(state.friendCupSize) ? state.friendCupSize : 8;
+    const dyn = getP2PDynPhase(cupSize);
+    const myReg = getRegionPreset();
+    const myFlag = (myReg.nations && myReg.nations[0]) || 'ARGENTINA';
+    state.mode = 'online';
+    state.role = 'host';
+    state.myPeerId = 'host';
+    state.roomCode = code;
+    state.p2pCupSize = cupSize;
+    state.hubTab = 'torneo';
+    const cup = {
+      tid: 'FB_' + code,
+      code,
+      isP2PCup: true,
+      title: `COPA ${String(state.playerName || 'HOST').slice(0, 8)}`.toUpperCase(),
+      isGameHosted: false,
+      isPublic: state.friendCupPublic,
+      ownerName: state.playerName || 'Host',
+      status: 'lobby',
+      phase: dyn.phase,
+      phaseTitle: dyn.title,
+      targetSize: cupSize,
+      rounds: state.roundsTarget === 2 ? 2 : 1,
+      rg: myReg.id,
+      me: getMatchEndPreset().id,
+      p1: state.p1Count,
+      p2: state.p2Count,
+      voteEndsAt: 0,
+      voteCounts: {},
+      lobbySecsLeft: 0,
+      players: [{ pid: 'host', name: state.playerName || 'Host', flag: myFlag, look: getMyLook(), alive: true, isOwner: true, vote: null }],
+      bracket: [],
+      byes: [],
+      eliminated: [],
+      champion: '',
+      createdAt: Date.now()
+    };
+    state.activeAutoCup = cup;
+    setStatusMsg(`creando copa ${cupSize} jugadores...`);
+    const peer = new window.Peer('swc-' + code, PEER_ICE_CFG);
+    state.p2pPeer = peer;
+    peer.on('open', () => {
+      syncP2PCupStateAndFirebase();
+      setStatusMsg(`copa ${code} lista (${cup.players.length}/${cupSize})`);
+      refreshLobbyUI();
+    });
+    peer.on('connection', (conn) => {
+      const pid = conn.peer || ('p_' + Math.random().toString(36).slice(2, 8));
+      const isSpec = Boolean(conn.metadata && conn.metadata.spectate);
+      conn.on('open', () => {
+        if (isSpec) {
+          state.p2pSpectators.add(conn);
+          try { conn.send({ type: 'spectate_joined', code, hostName: state.playerName, cfg: getCurrentRulesCfg(), players: state.roomPlayers, inMatch: Boolean(state.rt && state.rt.ja && state.rt.ja.name === 'partita'), spectatorCount: state.p2pSpectators.size }); } catch (_) { }
+        }
+      });
+      conn.on('data', (data) => {
+        if (!data || typeof data !== 'object') return;
+        if (data.type === 'cup_join') {
+          p2pCupAddPlayer(pid, conn, (data.look && data.look.name) || data.playerName || 'Jugador', data.look || null);
+          return;
+        }
+        if (data.type === 'vote_auto_tournament') { p2pCupRecordVote(pid, data.me); return; }
+        if (data.type === 'leave_auto_tournament') { p2pCupRemovePlayer(pid); return; }
+        if (data.type === 'impulse' && state.p2pPlayers.has(pid)) {
+          const pp = state.p2pPlayers.get(pid);
+          data.team = pp.team; data.slot = pp.slot;
+        }
+        handleWsMessage(data);
+      });
+      const onDrop = () => {
+        if (state.p2pSpectators.has(conn)) { state.p2pSpectators.delete(conn); return; }
+        state.p2pConns.delete(pid);
+        p2pCupRemovePlayer(pid);
+      };
+      conn.on('close', onDrop);
+      conn.on('error', onDrop);
+    });
+    _p2pCupTimer = setInterval(() => {
+      const c = state.activeAutoCup;
+      if (!c || !c.isP2PCup || state.role !== 'host') { clearInterval(_p2pCupTimer); _p2pCupTimer = null; return; }
+      const now = Date.now();
+      if (c.status === 'voting' && c.voteEndsAt && now >= c.voteEndsAt) {
+        p2pCupLaunchFromVoting();
+      } else if (c.status === 'between' && c._betweenUntil && now >= c._betweenUntil) {
+        p2pCupAdvanceNextPhase();
+      }
+    }, 350);
+  }
+
+  function p2pCupAddPlayer(pid, conn, name, look) {
+    const cup = state.activeAutoCup;
+    if (!cup || !cup.isP2PCup || cup.status !== 'lobby') return;
+    if (cup.players.some((p) => p.pid === pid)) return;
+    if (cup.players.length >= cup.targetSize) {
+      try { conn.send({ type: 'error', message: 'Torneo lleno.' }); } catch (_) { }
+      return;
+    }
+    state.p2pConns.set(pid, conn);
+    const natList = (getRegionPreset().nations || TOURNAMENT_NATIONS);
+    const used = new Set(cup.players.map((p) => p.flag));
+    const flag = natList.find((n) => !used.has(n)) || natList[cup.players.length % natList.length];
+    cup.players.push({ pid, name: String(name || 'Jugador').slice(0, 12), flag, look: look || null, alive: true, isOwner: false, vote: null });
+    syncP2PCupStateAndFirebase();
+    if (cup.players.length >= cup.targetSize) p2pCupStartVoting();
+  }
+
+  function p2pCupRemovePlayer(pid) {
+    const cup = state.activeAutoCup;
+    if (!cup || !cup.isP2PCup) return;
+    cup.players = cup.players.filter((p) => p.pid !== pid);
+    syncP2PCupStateAndFirebase();
+  }
+
+  function p2pCupStartVoting() {
+    const cup = state.activeAutoCup;
+    if (!cup || !cup.isP2PCup || cup.status !== 'lobby') return;
+    cup.status = 'voting';
+    cup.voteEndsAt = Date.now() + 6000;
+    syncP2PCupStateAndFirebase();
+  }
+
+  function p2pCupRecordVote(pid, me) {
+    const cup = state.activeAutoCup;
+    if (!cup || !cup.isP2PCup || cup.status !== 'voting') return;
+    const pl = cup.players.find((p) => p.pid === pid);
+    if (pl && me) pl.vote = me;
+    syncP2PCupStateAndFirebase();
+  }
+
+  function p2pCupCastVote(me) {
+    const cup = state.activeAutoCup;
+    if (!cup || !cup.isP2PCup) return;
+    if (state.role === 'host') p2pCupRecordVote('host', me);
+    else sendWs({ type: 'vote_auto_tournament', tid: cup.tid, me });
+  }
+
+  function p2pCupBuildRound(contenders, phase, title) {
+    const cup = state.activeAutoCup;
+    cup.phase = phase;
+    cup.phaseTitle = title;
+    cup.bracket = [];
+    cup.byes = [];
+    const pool = contenders.slice();
+    if (pool.length === 6 && phase === 'playin') {
+      cup.byes = [pool.shift(), pool.shift()];
+    }
+    for (let i = 0; i + 1 < pool.length; i += 2) {
+      const a = pool[i], b = pool[i + 1];
+      const hasHost = (a.pid === 'host' || b.pid === 'host');
+      if (!hasHost) {
+        const s0 = Math.floor(Math.random() * 4);
+        let s1 = Math.floor(Math.random() * 4);
+        if (s0 === s1) s1 = s0 + 1;
+        const win = s0 >= s1 ? a : b;
+        const lose = win === a ? b : a;
+        cup.eliminated.push({ name: lose.name, flag: lose.flag, phase: title });
+        cup.bracket.push({
+          id: `${phase}_${i / 2}`, aName: a.name, aFlag: a.flag, aPid: a.pid,
+          bName: b.name, bFlag: b.flag, bPid: b.pid, sa: s0, sb: s1, rs: [{ r: 1, s0, s1 }],
+          winner: win, status: 'done', roomCode: null, isCpuOnly: !a.pid && !b.pid
+        });
+      } else {
+        cup.bracket.push({
+          id: `${phase}_${i / 2}`, aName: a.name, aFlag: a.flag, aPid: a.pid,
+          bName: b.name, bFlag: b.flag, bPid: b.pid, sa: null, sb: null, rs: [],
+          winner: null, status: 'playing', roomCode: cup.code, isCpuOnly: false,
+          _a: a, _b: b
+        });
+      }
+    }
+    cup.status = 'playing';
+    syncP2PCupStateAndFirebase();
+    const myMatch = cup.bracket.find((m) => m.status === 'playing' && (m.aPid === 'host' || m.bPid === 'host'));
+    if (myMatch) {
+      state.activeAutoMatchId = myMatch.id;
+      const opp = myMatch.aPid === 'host' ? myMatch._b : myMatch._a;
+      state.p2pPlayers.clear();
+      state.p2pPlayers.set('host', { id: 'host', name: state.playerName || 'Host', team: 0, slot: 0, look: getMyLook(), isHost: true });
+      if (opp && opp.pid && state.p2pConns.has(opp.pid)) {
+        state.p2pPlayers.set(opp.pid, { id: opp.pid, name: opp.name, team: 1, slot: 0, look: opp.look || null, isHost: false });
+      }
+      state.roomPlayers = Array.from(state.p2pPlayers.values());
+      rebuildHumanSlots(state.roomPlayers);
+      const mi = MATCH_END_PRESETS.findIndex((x) => x.id === cup.me);
+      if (mi !== -1) state.matchEndIdx = mi;
+      state.roundsTarget = cup.rounds;
+      state.currentRound = 1;
+      state.round0 = 0; state.round1 = 0;
+      resetMatchRuntimeCounters();
+      if (!opp.pid) state.slotLooks['1_0'] = Object.assign({}, state.slotLooks['1_0'] || {}, { name: opp.name });
+      const payload = { type: 'auto_match_start', tid: cup.tid, matchId: myMatch.id, code: cup.code, role: 'guest', myTeam: 1, mySlot: 0, phaseTitle: cup.phaseTitle, oppName: state.playerName, cfg: getCurrentRulesCfg(), players: state.roomPlayers };
+      if (opp && opp.pid && state.p2pConns.has(opp.pid)) {
+        try { state.p2pConns.get(opp.pid).send(payload); } catch (_) { }
+      }
+      closeLobby();
+      goToLayout('partita');
+      triggerMatchIntroBanner();
+      showInGameToast(`🏆 ${cup.phaseTitle} · VS ${opp.name}`, 2500);
+    } else {
+      const doneAll = cup.bracket.every((m) => m.status === 'done');
+      if (doneAll) p2pCupFinishRoundCheck();
+    }
+  }
+
+  function p2pCupLaunchFromVoting() {
+    const cup = state.activeAutoCup;
+    if (!cup || !cup.isP2PCup) return;
+    if (cup.voteCounts) {
+      let best = cup.me, bestC = 0;
+      for (const k in cup.voteCounts) if (cup.voteCounts[k] > bestC) { bestC = cup.voteCounts[k]; best = k; }
+      cup.me = best;
+    }
+    const humans = cup.players.slice().map((p) => ({ pid: p.pid, name: p.name, flag: p.flag, look: p.look || null }));
+    for (let i = humans.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); const t = humans[i]; humans[i] = humans[j]; humans[j] = t; }
+    const natList = (getRegionPreset().nations || TOURNAMENT_NATIONS).filter((n) => !humans.some((h) => h.flag === n));
+    const cpus = [];
+    for (let c = 0; humans.length + cpus.length < cup.targetSize; c++) {
+      const nation = natList[c % natList.length] || `CPU-${c + 1}`;
+      cpus.push({ pid: null, name: nation, flag: nation, look: null });
+    }
+    const slots = new Array(cup.targetSize).fill(null);
+    const spread = getP2PLateClashOrder(cup.targetSize);
+    for (let i = 0; i < humans.length && i < spread.length; i++) slots[spread[i]] = humans[i];
+    let ci = 0;
+    for (let i = 0; i < cup.targetSize; i++) if (!slots[i]) slots[i] = cpus[ci++];
+    const dyn = getP2PDynPhase(cup.targetSize);
+    cup.eliminated = [];
+    cup.champion = '';
+    p2pCupBuildRound(slots, dyn.phase, dyn.title);
+  }
+
+  function p2pCupFinishRoundCheck() {
+    const cup = state.activeAutoCup;
+    if (!cup || cup.bracket.some((m) => m.status !== 'done')) return;
+    const byeList = cup.byes || [];
+    const winners = cup.bracket.map((m) => m.winner).filter(Boolean);
+    const totalW = byeList.length + winners.length;
+    if (totalW <= 1) {
+      cup.status = 'champion';
+      cup.champion = (winners[0] && winners[0].name) || (byeList[0] && byeList[0].name) || cup.ownerName;
+      syncP2PCupStateAndFirebase();
+      triggerCelebration(cup.champion, `¡CAMPEÓN ${cup.title}!`, '');
+      return;
+    }
+    cup.status = 'between';
+    cup._betweenUntil = Date.now() + 3500;
+    syncP2PCupStateAndFirebase();
+  }
+
+  function p2pCupAdvanceNextPhase() {
+    const cup = state.activeAutoCup;
+    if (!cup || !cup.isP2PCup) return;
+    const byeList = cup.byes || [];
+    const bWin = cup.bracket.map((m) => m.winner).filter(Boolean);
+    const next = (byeList.length === 2 && bWin.length === 2)
+      ? [byeList[0], bWin[1], byeList[1], bWin[0]]
+      : [...byeList, ...bWin];
+    let ph = 'final', tt = 'GRAN FINAL';
+    if (next.length > 8) { ph = 'r16'; tt = 'OCTAVOS DE FINAL'; }
+    else if (next.length > 4) { ph = 'qf'; tt = 'CUARTOS DE FINAL'; }
+    else if (next.length > 2) { ph = 'sf'; tt = 'SEMIFINALES'; }
+    p2pCupBuildRound(next, ph, tt);
+  }
+
+  function p2pCupResolveMatch(matchId, s0, s1, rs) {
+    const cup = state.activeAutoCup;
+    if (!cup || !cup.isP2PCup) return;
+    const m = cup.bracket.find((x) => x.id === matchId);
+    if (!m || m.status === 'done') return;
+    const f0 = s0 === s1 ? s0 + 1 : s0;
+    const winObj = f0 > s1 ? (m._a || { pid: m.aPid, name: m.aName, flag: m.aFlag }) : (m._b || { pid: m.bPid, name: m.bName, flag: m.bFlag });
+    const loseObj = f0 > s1 ? (m._b || { pid: m.bPid, name: m.bName, flag: m.bFlag }) : (m._a || { pid: m.aPid, name: m.aName, flag: m.aFlag });
+    m.sa = f0; m.sb = s1; m.rs = rs || [{ r: 1, s0: f0, s1 }];
+    m.winner = winObj; m.status = 'done';
+    cup.eliminated.push({ name: loseObj.name, flag: loseObj.flag, phase: cup.phaseTitle });
+    state.activeAutoMatchId = null;
+    state._endingRoom = false;
+    resetMatchRuntimeCounters();
+    for (const c of state.p2pConns.values()) { try { c.send({ type: 'auto_match_finished', tid: cup.tid, winnerName: winObj.name }); } catch (_) { } }
+    openLobby('torneo');
+    goToLayout('titolo');
+    p2pCupFinishRoundCheck();
   }
 
   function startP2PSpectator(code) {
@@ -6113,6 +6584,7 @@
 
       case 'rooms_list':
         state.publicRooms = Array.isArray(msg.rooms) ? msg.rooms : [];
+        if (msg.lanHost) { state.customWsHost = msg.lanHost; saveSettings(); }
         if (Array.isArray(msg.autoTournaments)) state.autoTournaments = msg.autoTournaments;
         refreshLobbyUI();
         break;
@@ -7417,7 +7889,9 @@
               state._onlineEndTimer = setTimeout(() => {
                 state._onlineEndTimer = null;
                 state._endingRoom = false;
-                if (state.role === 'host') {
+                if (state.activeAutoCup && state.activeAutoCup.isP2PCup && state.role === 'host') {
+                  p2pCupResolveMatch(midSnap, final0, final1, rsSnap);
+                } else if (state.role === 'host') {
                   sendWs({ type: 'auto_match_done', tid: tidSnap, matchId: midSnap, s0: final0, s1: final1, rs: rsSnap });
                 }
               }, 2400);
@@ -10230,7 +10704,7 @@
 
             if (state.netKind === 'ws') {
               drawGamePixelBtn(
-                `ip local: ${state.customWsHost || (location.host || 'auto')}${wsIpCursor}`,
+                `ip wifi: ${state.customWsHost || (location.host || 'buscando...')}${wsIpCursor}`,
                 28, 262, 302, 32,
                 wsIpEditing ? '#facc15' : '#38bdf8',
                 wsIpEditing ? 'rgba(113, 63, 18, 0.78)' : null
@@ -10246,6 +10720,8 @@
             }
             if (state.joinPendingRoom) {
               drawGamePixelBtn(`esperando a ${state.joinPendingRoom.hostName.slice(0, 8)}... cancelar`, 26, 306, 304, 38, '#facc15', 'rgba(113, 63, 18, 0.85)');
+            } else if (state.netKind === 'ws' && location.protocol === 'https:' && state.customWsHost && !/^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(state.customWsHost)) {
+              drawGamePixelBtn(`abrir wifi (${state.customWsHost})`, 26, 306, 304, 38, '#22c55e', 'rgba(20, 83, 45, 0.86)');
             } else {
               drawGamePixelText('toca crear sala para elegir cancha y rondas', 179, 316, 0.42, 'center', '#cbd5e1');
             }
@@ -10530,7 +11006,8 @@
           drawGamePixelBtn('act.', 280, 84, 52, 22, '#38bdf8', 'rgba(12, 74, 110, 0.72)');
           const cupsList = (state.autoTournaments || []).slice(0, 4);
           if (!cupsList.length) {
-            drawGamePixelText('conectando torneos en vivo...', 178, 196, 0.44, 'center', '#cbd5e1');
+            drawGamePixelText('sin torneos activos ahora', 178, 194, 0.44, 'center', '#cbd5e1');
+            drawGamePixelText('crea uno o ingresa un codigo', 178, 218, 0.36, 'center', '#94a3b8');
           } else {
             for (let ci = 0; ci < cupsList.length; ci++) {
               const item = cupsList[ci];

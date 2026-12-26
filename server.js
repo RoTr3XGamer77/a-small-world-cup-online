@@ -1,4 +1,5 @@
 const http = require('http');
+const https = require('https');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
@@ -263,7 +264,8 @@ function getPublicRoomsList() {
 function broadcastRoomsList() {
   const list = getPublicRoomsList();
   const autoList = typeof getAutoTournamentsList === 'function' ? getAutoTournamentsList() : [];
-  const frame = encodeWsFrame(JSON.stringify({ type: 'rooms_list', rooms: list, autoTournaments: autoList }));
+  const lanIp = getLocalIP();
+  const frame = encodeWsFrame(JSON.stringify({ type: 'rooms_list', rooms: list, autoTournaments: autoList, lanHost: `${lanIp}:${PORT}` }));
   for (const s of allClients) {
     if (!s.destroyed && s.writable && !s._inMatch) {
       try { s.write(frame); } catch (_) {}
@@ -976,9 +978,19 @@ function handleMessage(socket, rawText) {
 // --- HTTP Static Server ---
 const server = http.createServer((req, res) => {
   const urlPath = decodeURIComponent((req.url || '/').split('?')[0]);
-  if (urlPath === '/api/info') {
-    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-    return res.end(JSON.stringify({ lanUrl: `http://${getLocalIP()}:${PORT}`, port: PORT }));
+  if (urlPath === '/api/info' || urlPath === '/api/lan') {
+    const lanIp = getLocalIP();
+    res.writeHead(200, {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Access-Control-Allow-Origin': '*',
+      'Cache-Control': 'no-store'
+    });
+    return res.end(JSON.stringify({
+      lanIp,
+      port: PORT,
+      lanHost: `${lanIp}:${PORT}`,
+      lanUrl: `http://${lanIp}:${PORT}`
+    }));
   }
   let filePath = path.join(ROOT, urlPath === '/' ? 'index.html' : urlPath);
 
@@ -1655,10 +1667,26 @@ function getLocalIP() {
   return '127.0.0.1';
 }
 
+function publishLanHubBeacon() {
+  try {
+    const lanIp = getLocalIP();
+    const body = JSON.stringify({ lanIp, port: Number(PORT), host: `${lanIp}:${PORT}`, updatedAt: Date.now() });
+    const req = https.request('https://aswc-online-default-rtdb.firebaseio.com/lan_hub.json', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) }
+    });
+    req.on('error', () => {});
+    req.write(body);
+    req.end();
+  } catch (_) {}
+}
+
 server.listen(PORT, '0.0.0.0', () => {
   console.log('====================================================');
   console.log('  A Small World Cup - Multiplayer Server (Up to 5v5)');
   console.log(`  Local: http://localhost:${PORT}`);
   console.log(`  LAN:   http://${getLocalIP()}:${PORT}`);
   console.log('====================================================');
+  publishLanHubBeacon();
+  setInterval(publishLanHubBeacon, 25000);
 });
